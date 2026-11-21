@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TrendRadar — Тренды YouTube, TikTok, Instagram</title>
+  <!-- Telegram Mini App SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Chart.js для интерактивных графиков роста тренда по дням -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="tma-shell">
+    <!-- Верхняя шапка Telegram Mini App -->
+    <header class="tma-header">
+      <div class="brand-row">
+        <div class="brand-logo">
+          <span class="radar-pulse"></span>
+          <h1>TrendRadar <span class="badge-mini">TMA</span></h1>
+        </div>
+        <div class="header-accounts-pills" id="headerAccountsPills" title="Нажмите для входа в аккаунты">
+          <!-- Отображение статуса входа YT / TT / IG -->
+        </div>
+      </div>
+      <p class="subtitle">Вирусные тренды, звуки и идеи для YouTube, TikTok и Instagram</p>
+    </header>
+
+    <!-- ========================================== -->
+    <!-- ВКЛАДКА 1: ЛЕНТА ТРЕНДОВ И УМНЫЕ ФИЛЬТРЫ   -->
+    <!-- ========================================== -->
+    <main id="tab-trends" class="tab-view active">
+      <!-- Переключатель 3 платформ -->
+      <div class="platform-tabs">
+        <button class="plat-btn active" data-platform="all">
+          🌐 Все <span class="plat-count" id="count-all">9</span>
+        </button>
+        <button class="plat-btn plat-tt" data-platform="tiktok">
+          🎵 TikTok
+        </button>
+        <button class="plat-btn plat-yt" data-platform="youtube">
+          ▶️ YouTube
+        </button>
+        <button class="plat-btn plat-ig" data-platform="instagram">
+          📸 Instagram
+        </button>
+      </div>
+
+      <!-- Поисковый фильтр по нише / теме (танцы, запчасти, машины, мемы и т.д.) -->
+      <section class="filter-card">
+        <div class="search-input-wrap">
+          <span class="search-icon">🔎</span>
+          <input
+            type="text"
+            id="nicheSearchInput"
+            placeholder="Любая тема: мемы, юмор, влог, рецепты, кино, спорт..."
+            autocomplete="off"
+          />
+          <button id="clearSearchBtn" class="clear-btn hidden" title="Очистить">✕</button>
+          <button id="runSearchBtn" class="primary-search-btn">Найти</button>
+        </div>
+
+        <!-- Быстрые чипы категорий -->
+        <div class="quick-chips">
+          <button class="chip active" data-query="">🔥 Все темы</button>
+          <button class="chip" data-query="мем">😂 Мемы и Юмор</button>
+          <button class="chip" data-query="музыка">🎵 Звуки и Монтаж</button>
+          <button class="chip" data-query="лайфхак">💡 Лайфхаки</button>
+          <button class="chip" data-query="влог">📹 Влог и Лайфстайл</button>
+          <button class="chip" data-query="танцы">💃 Танцы</button>
+          <button class="chip" data-query="машина">🚗 Авто / Гараж</button>
+          <button class="chip" data-query="игры">🎮 Игры</button>
+          <button class="chip" data-query="еда">🍕 Еда и Рецепты</button>
+        </div>
+
+        <!-- Настройка по времени жизни тренда (от старта набора просмотров до текущего дня) -->
+        <div class="time-filter-box">
+          <div class="time-header">
+            <span>⏱ Время тренда (с момента взлёта просмотров до сегодня):</span>
+            <button id="toggleCustomDatesBtn" class="link-btn">📅 Точные даты</button>
+          </div>
+
+          <div class="time-presets" id="timePresetsRow">
+            <button class="time-pill active" data-days="all">За всё время</button>
+            <button class="time-pill" data-days="1">🚀 24 часа</button>
+            <button class="time-pill" data-days="3">⚡ 3 дня</button>
+            <button class="time-pill" data-days="7">🔥 7 дней</button>
+            <button class="time-pill" data-days="30">📈 30 дней</button>
+          </div>
+
+          <!-- Выбор точного диапазона дат старта тренда -->
+          <div class="custom-dates-row hidden" id="customDatesRow">
+            <div class="date-field">
+              <label>Начал набирать с:</label>
+              <input type="date" id="dateFromInput" />
+            </div>
+            <div class="date-field">
+              <label>По текущий день:</label>
+              <input type="date" id="dateToInput" />
+            </div>
+            <button id="applyDatesBtn" class="apply-date-btn">Применить</button>
+          </div>
+
+          <!-- Сортировка -->
+          <div class="sort-row">
+            <label for="sortBySelect">Сортировка:</label>
+            <select id="sortBySelect">
+              <option value="viralScore">По индексу хайпа (Viral Score 99➔0)</option>
+              <option value="velocity">По скорости набора в сутки (+Просмотры/день)</option>
+              <option value="views">По общему числу просмотров</option>
+              <option value="newest">Сначала самые свежие (недавно взлетевшие)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Статус активного фильтра -->
+      <div class="results-bar">
+        <span id="resultsSummaryText">Загрузка трендов...</span>
+        <span class="engine-badge" id="engineStatusBadge">⚡ Smart + Live Engine</span>
+      </div>
+
+      <!-- Список карточек трендов -->
+      <div id="trendsListContainer" class="trends-grid"></div>
+
+      <!-- Кнопка в самом низу для подгрузки дополнительных (менее популярных / незаезженных) идей -->
+      <div class="load-more-wrap" id="loadMoreWrap">
+        <button id="loadMoreTrendsBtn" class="load-more-btn">
+          🌱 Показать ещё идеи (менее популярные и незаезженные тренды)
+        </button>
+        <p class="load-more-hint">Подгружает свежие растущие и узконишевые идеи второго эшелона, где меньше конкуренции</p>
+      </div>
+    </main>
+
+    <!-- ========================================== -->
+    <!-- ВКЛАДКА 2: ИИ-СЦЕНАРИСТ ПОД НИШУ БЛОГЕРА   -->
+    <!-- ========================================== -->
+    <main id="tab-ai" class="tab-view hidden">
+      <section class="section-box">
+        <h2>✨ ИИ-Адаптация тренда под вашу тему</h2>
+        <p class="muted-text">
+          Нашли крутой танец, звук или мем, но не знаете, как снять его под свою тему (например, про автозапчасти, ремонт, танцы или личный блог)? Напишите тему ниже:
+        </p>
+
+        <div class="form-group">
+          <label>1. Выберите тренд за основу (или оставьте универсальный):</label>
+          <select id="aiTrendSelect" class="full-input"></select>
+        </div>
+
+        <div class="form-group">
+          <label>2. О чём вы хотите снять видео? (Ваша ниша / ключевое слово):</label>
+          <input
+            type="text"
+            id="aiNicheInput"
+            class="full-input"
+            placeholder="Например: автозапчасти, танцы на парковке, детейлинг, кулинария..."
+            value="автозапчасти и ремонт машины"
+          />
+        </div>
+
+        <button id="generateAiBtn" class="cta-gradient-btn">
+          ✨ Сгенерировать 3 готовых сценария для съёмки
+        </button>
+      </section>
+
+      <div id="aiResultsContainer" class="ai-results-list"></div>
+    </main>
+
+    <!-- ========================================== -->
+    <!-- ВКЛАДКА 3: КОНТЕНТ-ПЛАН БЛОГЕРА            -->
+    <!-- ========================================== -->
+    <main id="tab-plan" class="tab-view hidden">
+      <section class="section-box">
+        <div class="plan-header-row">
+          <div>
+            <h2>📋 Мой Контент-план</h2>
+            <p class="muted-text">Сохранённые тренды и идеи, чтобы всегда было что снимать</p>
+          </div>
+          <button id="addCustomPlanBtn" class="small-add-btn">+ Своя идея</button>
+        </div>
+
+        <div class="plan-filter-tabs">
+          <button class="plan-tab active" data-status="all">Все</button>
+          <button class="plan-tab" data-status="idea">💡 Идея</button>
+          <button class="plan-tab" data-status="filming">🎬 В съёмке</button>
+          <button class="plan-tab" data-status="done">✅ Готово</button>
+        </div>
+      </section>
+
+      <div id="planListContainer" class="plan-list"></div>
+    </main>
+
+    <!-- ========================================== -->
+    <!-- ВКЛАДКА 4: ВХОД В АККАУНТЫ И LIVE API      -->
+    <!-- ========================================== -->
+    <main id="tab-accounts" class="tab-view hidden">
+      <section class="section-box">
+        <h2>👤 Вход в аккаунты соцсетей</h2>
+        <p class="muted-text">
+          Подключите свои профили <strong>YouTube, TikTok и Instagram</strong>, чтобы приложение учитывало вашу нишу, отслеживало статистику и подбирало тренды под ваш канал.
+        </p>
+
+        <div id="accountsCardsContainer" class="accounts-list"></div>
+      </section>
+
+        <!-- Панель настройки Варианта 1 + Варианта 2 (YouTube API + RapidAPI + Telegram Bot Token) с пошаговым мастером -->
+      <section class="section-box api-config-box">
+        <h2>⚙️ Помощник подключения Live API (Вариант 1 + 2)</h2>
+        <p class="muted-text">
+          Нажмите на любую инструкцию ниже, чтобы за 1 минуту бесплатно получить свой ключ и подключить реальные данные:
+        </p>
+
+        <!-- Пошаговый аккордеон-помощник -->
+        <div class="api-guides-accordion">
+          <details class="api-guide-item">
+            <summary>▶️ 1. Как получить бесплатный ключ YouTube Data API v3 (за 1 мин)</summary>
+            <div class="guide-steps">
+              <p>1. Перейдите в <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud Console (YouTube Data API v3)</a> и нажмите <strong>Enable (Включить)</strong>.</p>
+              <p>2. Откройте раздел <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials (Учётные данные)</a> ➔ нажмите <strong>+ Create Credentials ➔ API Key</strong>.</p>
+              <p>3. Скопируйте ключ (начинается на <code>AIzaSy...</code>) и вставьте в поле ниже.</p>
+            </div>
+          </details>
+
+          <details class="api-guide-item">
+            <summary>🎵📸 2. Как получить ключ RapidAPI для TikTok и Instagram (бесплатный тариф)</summary>
+            <div class="guide-steps">
+              <p>1. Зарегистрируйтесь в 1 клик через Google на <a href="https://rapidapi.com/hub" target="_blank" rel="noopener">RapidAPI Hub</a>.</p>
+              <p>2. Откройте любой бесплатный API, например <a href="https://rapidapi.com/yi005/api/tiktok-scraper7" target="_blank" rel="noopener">TikTok Scraper API</a> или <a href="https://rapidapi.com/social-api1-instagram/api/instagram-scraper-api2" target="_blank" rel="noopener">Instagram Scraper API</a> и нажмите <strong>Subscribe to Test (Basic $0.00/mo)</strong>.</p>
+              <p>3. В правой колонке скопируйте значение параметра <code>X-RapidAPI-Key</code> и вставьте ниже.</p>
+            </div>
+          </details>
+
+          <details class="api-guide-item">
+            <summary>🤖 3. Как получить токен Telegram-бота от @BotFather</summary>
+            <div class="guide-steps">
+              <p>1. Откройте в Telegram официального бота <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>.</p>
+              <p>2. Отправьте команду <code>/newbot</code>, придумайте имя и username (например, <code>MyTrendRadar_bot</code>).</p>
+              <p>3. Скопируйте выданный HTTP API Token (вида <code>123456789:AAH...</code>) и вставьте ниже.</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="form-group" style="margin-top:14px;">
+          <label>🔑 YouTube Data API v3 Key (Вариант 1 — Живой поиск Shorts):</label>
+          <input type="password" id="cfgYoutubeKey" class="full-input" placeholder="AIzaSy..." />
+        </div>
+
+        <div class="form-group">
+          <label>⚡ RapidAPI Key (Вариант 2 — Живой парсинг TikTok & Instagram):</label>
+          <input type="password" id="cfgRapidKey" class="full-input" placeholder="Ваш X-RapidAPI-Key..." />
+        </div>
+
+        <div class="form-group">
+          <label>🤖 Telegram Bot Token (от @BotFather для работы бота):</label>
+          <input type="password" id="cfgTelegramToken" class="full-input" placeholder="123456789:AAH..." />
+        </div>
+
+        <button id="saveApiKeysBtn" class="primary-search-btn full-width-btn">
+          💾 Сохранить ключи и проверить подключение
+        </button>
+        <div id="apiSaveNotice" class="save-notice hidden"></div>
+      </section>
+    </main>
+
+    <!-- ========================================== -->
+    <!-- МОДАЛЬНОЕ ОКНО: ДЕТАЛЬНАЯ КАРТОЧКА ТРЕНДА  -->
+    <!-- ========================================== -->
+    <div id="trendModal" class="modal-backdrop hidden">
+      <div class="modal-sheet">
+        <div class="modal-top-bar">
+          <span id="modalPlatformBadge" class="plat-pill">TikTok</span>
+          <button id="closeModalBtn" class="icon-close-btn">✕</button>
+        </div>
+
+        <h3 id="modalTitle" class="modal-title">Название тренда</h3>
+
+        <div class="modal-meta-grid">
+          <div class="meta-box">
+            <span class="meta-label">Начал набирать</span>
+            <strong id="modalStartedAt">—</strong>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">Просмотры</span>
+            <strong id="modalTotalViews">—</strong>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">Скорость роста</span>
+            <strong id="modalGrowth" class="text-green">—</strong>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">Вирусный индекс</span>
+            <strong id="modalViralScore">—</strong>
+          </div>
+        </div>
+
+        <!-- Звук / музыка тренда -->
+        <div class="sound-banner">
+          <div class="sound-icon">🎵</div>
+          <div class="sound-info">
+            <div class="sound-title" id="modalSoundName">Название трека</div>
+            <div class="sound-sub">Пик / дроп перехода на <strong id="modalDropSecond">0:03</strong></div>
+          </div>
+        </div>
+
+        <!-- График роста просмотров с момента старта до сегодняшнего дня -->
+        <div class="chart-box">
+          <div class="chart-title">📈 Динамика набора просмотров (от старта тренда до сегодня):</div>
+          <canvas id="trendGrowthChart" height="150"></canvas>
+        </div>
+
+        <!-- Описание и инструкция как снять -->
+        <div class="modal-section">
+          <h4>💡 В чём суть тренда:</h4>
+          <p id="modalDescription"></p>
+        </div>
+
+        <div class="modal-section how-to-box">
+          <h4>🎬 Как снять этот тренд (Пошагово):</h4>
+          <p id="modalHowToFilm"></p>
+        </div>
+
+        <div class="modal-section">
+          <h4>🏷 Трендовые хэштеги (нажмите, чтобы скопировать):</h4>
+          <div id="modalHashtags" class="hashtags-wrap"></div>
+        </div>
+
+        <div class="modal-section">
+          <h4>🎬 Видео, снятые под этот тренд (Смотрите прямо здесь или в соцсети):</h4>
+          <div id="modalVideoPlayerBox" class="video-player-box"></div>
+          <div id="modalExamples" class="examples-list"></div>
+        </div>
+
+        <!-- Кнопки действий в карточке -->
+        <div class="modal-actions">
+          <button id="modalAdaptAiBtn" class="cta-gradient-btn">
+            ✨ Адаптировать под мою нишу
+          </button>
+          <div class="modal-sub-actions">
+            <button id="modalSavePlanBtn" class="secondary-action-btn">
+              📋 В контент-план
+            </button>
+            <a id="modalOriginalLink" href="#" target="_blank" rel="noopener" class="secondary-action-btn link-center">
+              ↗ Открыть в соцсети
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- МОДАЛЬНОЕ ОКНО: ВХОД В АККАУНТ СОЦСЕТИ     -->
+    <!-- ========================================== -->
+    <div id="authModal" class="modal-backdrop hidden">
+      <div class="modal-sheet auth-sheet">
+        <div class="modal-top-bar">
+          <h3 id="authModalTitle">Вход в аккаунт</h3>
+          <button id="closeAuthModalBtn" class="icon-close-btn">✕</button>
+        </div>
+
+        <p class="muted-text" id="authModalSubtitle">
+          Авторизуйтесь через безопасное окно или укажите свой @username, чтобы синхронизировать профиль с TrendRadar.
+        </p>
+
+        <div class="form-group">
+          <label>Ваш @username или ссылка на канал:</label>
+          <input type="text" id="authUsernameInput" class="full-input" placeholder="@my_super_blog" />
+        </div>
+
+        <div class="form-group">
+          <label>Название канала / Имя:</label>
+          <input type="text" id="authDisplayNameInput" class="full-input" placeholder="Блог про Авто и Танцы" />
+        </div>
+
+        <div class="form-group">
+          <label>Основная тематика (ниша) этого аккаунта:</label>
+          <input type="text" id="authNicheInput" class="full-input" placeholder="Например: Запчасти, Машины, Танцы, Юмор" />
+        </div>
+
+        <button id="confirmAuthBtn" class="cta-gradient-btn">
+          🔐 Войти и синхронизировать аккаунт
+        </button>
+      </div>
+    </div>
+
+    <!-- Нижняя панель навигации Telegram Mini App -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-tab="tab-trends">
+        <span class="nav-icon">🔥</span>
+        <span class="nav-label">Тренды</span>
+      </button>
+      <button class="nav-item" data-tab="tab-ai">
+        <span class="nav-icon">✨</span>
+        <span class="nav-label">Сценарист</span>
+      </button>
+      <button class="nav-item" data-tab="tab-plan">
+        <span class="nav-icon">📋</span>
+        <span class="nav-label">План (<span id="navPlanCount">0</span>)</span>
+      </button>
+      <button class="nav-item" data-tab="tab-accounts">
+        <span class="nav-icon">👤</span>
+        <span class="nav-label">Аккаунты</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

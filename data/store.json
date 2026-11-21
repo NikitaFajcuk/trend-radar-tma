@@ -1,0 +1,66 @@
+{
+  "accounts": [
+    {
+      "id": "acc_yt_demo",
+      "platform": "youtube",
+      "username": "@MyVlogChannel",
+      "displayName": "Мой YouTube Канал",
+      "niche": "Авто / Обзоры / Влог",
+      "followers": "42.5K",
+      "avgViews": "18.2K",
+      "engagementRate": "8.4%",
+      "connected": true,
+      "authMethod": "OAuth 2.0 / Google",
+      "avatar": "🎬",
+      "lastSync": "Сегодня, 22:40"
+    },
+    {
+      "id": "acc_tt_demo",
+      "platform": "tiktok",
+      "username": "@creator_trends",
+      "displayName": "TikTok Блогер",
+      "niche": "Танцы / Мемы / Авто",
+      "followers": "115.8K",
+      "avgViews": "64.0K",
+      "engagementRate": "12.7%",
+      "connected": true,
+      "authMethod": "TikTok Login Kit",
+      "avatar": "🎵",
+      "lastSync": "Сегодня, 22:45"
+    },
+    {
+      "id": "acc_instagram_1795302867614",
+      "platform": "instagram",
+      "username": "@my_auto_reels",
+      "displayName": "Auto & Dance Reels",
+      "niche": "Автозапчасти и Танцы",
+      "followers": "71.7K",
+      "avgViews": "22.6K",
+      "engagementRate": "10.7%",
+      "connected": true,
+      "authMethod": "OAuth 2.0 + Profile Sync",
+      "avatar": "📸",
+      "lastSync": "Только что"
+    }
+  ],
+  "plan": [
+    {
+      "id": "plan_1795300482376",
+      "trendId": "tr_auto_tt_1",
+      "title": "«Оригинал за 50 000₽ vs Аналог за 3 000₽» — ASMR-распаковка и тест запчастей",
+      "platform": "tiktok",
+      "category": "Авто и запчасти",
+      "nicheQuery": "запчасти",
+      "status": "idea",
+      "notes": "1. Крупный план двух коробок на верстаке или капоте.\n2. Надпись сверху: «Угадай, где оригинал, а где подделка?».\n3. Быстрые макро-кадры швов, металла и тест в деле.",
+      "soundName": "KORDHELL - Murder In My Mind (Garage Bass Boosted)",
+      "createdAt": "2026-11-21"
+    }
+  ],
+  "apiConfig": {
+    "youtubeApiKey": "AIzaSyC96D_ZXe3huwJS9am6dZd41_FW1WoZn-E",
+    "rapidApiKey": "a842256abemsh1b36370d4455bafp1d5e67jsnb70ece0b54fc",
+    "telegramBotToken": "9131153133:AAEFm10FDKYTN_YOjU2pU3hLN7u6h6jduHk",
+    "webappUrl": "https://e56e3c76772192.app.lhr.life"
+  }
+}

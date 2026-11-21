@@ -1,0 +1,10 @@
+{
+  "name": "trend-radar-tma",
+  "version": "1.0.0",
+  "description": "Zero-dependency Telegram Mini App & Bot for discovering viral trends across YouTube Shorts, TikTok, and Instagram Reels",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test-verify.js"
+  }
+}
