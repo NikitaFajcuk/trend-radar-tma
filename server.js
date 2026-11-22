@@ -264,7 +264,8 @@ const server = http.createServer(async (req, res) => {
   // 1b. GET /api/trends/more — Подгрузка дополнительных (менее популярных / незаезженных) идей по кнопке внизу списка
   if (req.method === 'GET' && pathname === '/api/trends/more') {
     try {
-      const page = Number(parsedUrl.searchParams.get('page') || 2);
+      const rawPage = parseInt(parsedUrl.searchParams.get('page') || '2', 10);
+      const page = isNaN(rawPage) || rawPage < 2 ? 2 : rawPage;
       const platform = parsedUrl.searchParams.get('platform') || 'all';
       const query = parsedUrl.searchParams.get('query') || '';
       const moreTrends = await generateMoreLessPopularTrends({ page, platform, query });
@@ -281,9 +282,13 @@ const server = http.createServer(async (req, res) => {
 
   // 2. POST /api/generate-idea
   if (req.method === 'POST' && pathname === '/api/generate-idea') {
-    const body = await parseBody(req);
-    const result = generateAdaptedIdeas(body);
-    return sendJson(res, 200, { ok: true, result });
+    try {
+      const body = await parseBody(req);
+      const result = generateAdaptedIdeas(body);
+      return sendJson(res, 200, { ok: true, result });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
   }
 
   // 3. GET / POST / PATCH / DELETE /api/plan
@@ -345,9 +350,9 @@ const server = http.createServer(async (req, res) => {
         hasYoutubeKey: Boolean(ytKey),
         hasRapidApiKey: Boolean(rpKey),
         hasTelegramToken: Boolean(tgTok),
-        youtubeApiKey: ytKey,
-        rapidApiKey: rpKey,
-        telegramBotToken: tgTok,
+        maskedYoutubeKey: ytKey ? `${ytKey.slice(0, 4)}...${ytKey.slice(-4)}` : '',
+        maskedRapidApiKey: rpKey ? `${rpKey.slice(0, 4)}...${rpKey.slice(-4)}` : '',
+        maskedTelegramToken: tgTok ? `${tgTok.slice(0, 5)}...${tgTok.slice(-4)}` : '',
         webappUrl: store.apiConfig?.webappUrl || process.env.WEBAPP_URL || `http://localhost:${PORT}`
       }
     });
@@ -423,19 +428,25 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  // 6. Раздача статики Telegram Mini App UI (public/)
-  let filePath = pathname === '/' ? path.join(PUBLIC_DIR, 'index.html') : path.join(PUBLIC_DIR, pathname);
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  // 6. Раздача статики Telegram Mini App UI (public/) с защитой от Path Traversal и Null-Byte
+  if (pathname.includes('\0')) {
+    res.writeHead(400);
+    return res.end('Bad Request');
+  }
+  const normalizedPath = path.normalize(pathname);
+  const safePath = path.resolve(PUBLIC_DIR, '.' + normalizedPath);
+  if (safePath !== PUBLIC_DIR && !safePath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403);
     return res.end('Forbidden');
   }
 
-  fs.readFile(filePath, (err, content) => {
+  const targetPath = pathname === '/' ? path.join(PUBLIC_DIR, 'index.html') : safePath;
+  fs.readFile(targetPath, (err, content) => {
     if (err) {
       res.writeHead(404);
       return res.end('Not found');
     }
-    const ext = path.extname(filePath);
+    const ext = path.extname(targetPath);
     res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
     res.end(content);
   });

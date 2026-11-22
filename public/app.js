@@ -3,11 +3,27 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
+  try {
+    if (tg.setHeaderColor) tg.setHeaderColor('secondary_bg_color');
+    if (tg.setBackgroundColor) tg.setBackgroundColor('bg_color');
+  } catch (_) {}
 }
 
 function haptic(type = 'light') {
   try {
     tg?.HapticFeedback?.impactOccurred(type);
+  } catch (_) {}
+}
+
+function hapticNotification(type = 'success') {
+  try {
+    tg?.HapticFeedback?.notificationOccurred(type);
+  } catch (_) {}
+}
+
+function hapticSelection() {
+  try {
+    tg?.HapticFeedback?.selectionChanged();
   } catch (_) {}
 }
 
@@ -55,6 +71,64 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+// Управление модальными окнами и Telegram BackButton
+function openModal(modalId) {
+  haptic('light');
+  document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.add('hidden'));
+  document.getElementById(modalId)?.classList.remove('hidden');
+  document.body.classList.add('modal-open');
+
+  if (tg?.BackButton) {
+    tg.BackButton.show();
+    tg.BackButton.onClick(closeAllModals);
+  }
+}
+
+function closeAllModals() {
+  document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.add('hidden'));
+  document.body.classList.remove('modal-open');
+
+  // Устранение утечки звука: останавливаем и очищаем плеер YouTube
+  const playerBox = document.getElementById('modalVideoPlayerBox');
+  if (playerBox) {
+    playerBox.innerHTML = '';
+  }
+
+  if (tg?.BackButton) {
+    tg.BackButton.hide();
+  }
+}
+
+// Сброс всех фильтров поиска
+function resetAllFilters() {
+  state.query = '';
+  state.days = 'all';
+  state.dateFrom = '';
+  state.dateTo = '';
+  state.platform = 'all';
+
+  const searchInput = document.getElementById('nicheSearchInput');
+  if (searchInput) searchInput.value = '';
+  document.getElementById('clearSearchBtn')?.classList.add('hidden');
+
+  document.querySelectorAll('.plat-btn').forEach(b => {
+    const isAll = b.dataset.platform === 'all';
+    b.classList.toggle('active', isAll);
+    b.setAttribute('aria-selected', isAll ? 'true' : 'false');
+  });
+
+  document.querySelectorAll('.chip').forEach(c => {
+    c.classList.toggle('active', c.dataset.query === '');
+  });
+
+  document.querySelectorAll('.time-pill').forEach(p => {
+    p.classList.toggle('active', p.dataset.days === 'all');
+  });
+
+  document.getElementById('customDatesRow')?.classList.add('hidden');
+  loadTrends();
+}
+
 // ==========================================
 // 1. ЗАГРУЗКА И ОТРИСОВКА ТРЕНДОВ
 // ==========================================
@@ -62,6 +136,7 @@ async function loadTrends() {
   state.extraPage = 1;
   const loadMoreBtn = document.getElementById('loadMoreTrendsBtn');
   if (loadMoreBtn) {
+    loadMoreBtn.disabled = false;
     loadMoreBtn.textContent = '🌱 Показать ещё идеи (менее популярные и незаезженные тренды)';
   }
 
@@ -79,6 +154,7 @@ async function loadTrends() {
 
   try {
     const res = await fetch(`/api/trends?${params.toString()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     state.trends = data.trends || [];
 
@@ -90,13 +166,24 @@ async function loadTrends() {
       badge.textContent = '⚡ Гибридный движок (Вариант 1+2)';
     }
 
-    const qText = state.query ? ` по запросу «${state.query}»` : '';
+    const qText = state.query ? ` по запросу «${escapeHtml(state.query)}»` : '';
     summaryEl.textContent = `Найдено трендов: ${state.trends.length}${qText}`;
 
     renderTrendsList();
     populateAiTrendSelect();
   } catch (err) {
     summaryEl.textContent = 'Ошибка загрузки трендов';
+    const container = document.getElementById('trendsListContainer');
+    if (container) {
+      container.innerHTML = `
+        <div class="section-box" style="text-align:center; padding: 26px 14px; border-color: rgba(239, 68, 68, 0.4);">
+          <p style="font-size:1.05rem; margin-bottom:6px; color:#f87171;">⚠️ Не удалось загрузить тренды</p>
+          <p class="muted-text">Проверьте подключение к сети или обновите ленту.</p>
+          <button id="retryTrendsBtn" class="primary-search-btn" style="margin-top:10px;">🔄 Повторить попытку</button>
+        </div>
+      `;
+      document.getElementById('retryTrendsBtn')?.addEventListener('click', loadTrends);
+    }
   }
 }
 
@@ -107,8 +194,10 @@ function renderTrendsList() {
       <div class="section-box" style="text-align:center; padding: 26px 14px;">
         <p style="font-size:1.05rem; margin-bottom:6px;">По этим фильтрам трендов не найдено</p>
         <p class="muted-text">Попробуйте расширить диапазон дат или выбрать «За всё время».</p>
+        <button id="resetFiltersEmptyBtn" class="primary-search-btn" style="margin-top:10px;">Сбросить фильтры</button>
       </div>
     `;
+    document.getElementById('resetFiltersEmptyBtn')?.addEventListener('click', resetAllFilters);
     return;
   }
 
@@ -123,11 +212,11 @@ function renderTrendsList() {
         <span class="viral-score-badge">🔥 ${item.viralScore}/100</span>
       </div>
 
-      <h3 class="trend-title">${item.title}</h3>
+      <h3 class="trend-title">${escapeHtml(item.title)}</h3>
 
       <div class="trend-sound-line">
         <span>🎵</span>
-        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${item.soundName} (дроп ${item.dropSecond})</span>
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.soundName)} (дроп ${item.dropSecond})</span>
       </div>
 
       <div class="trend-metrics-row">
@@ -146,7 +235,7 @@ function renderTrendsList() {
       </div>
 
       <div class="card-footer">
-        <span>🎬 Видео-примеров: <strong>${(item.topExamples || []).length} шт.</strong> • ${item.category}</span>
+        <span>🎬 Видео-примеров: <strong>${(item.topExamples || []).length} шт.</strong> • ${escapeHtml(item.category)}</span>
         <div class="card-quick-btns">
           <button class="mini-action-btn btn-quick-watch" data-id="${item.id}">▶️ Видео (${(item.topExamples || []).length})</button>
           <button class="mini-action-btn btn-quick-ai" data-id="${item.id}">✨ Сценарий</button>
@@ -159,9 +248,17 @@ function renderTrendsList() {
   // Обработчики клика на карточку и быстрые кнопки
   container.querySelectorAll('.trend-card').forEach(card => {
     card.addEventListener('click', (e) => {
-      if (e.target.closest('.btn-quick-ai') || e.target.closest('.btn-quick-plan')) return;
+      if (e.target.closest('.btn-quick-ai') || e.target.closest('.btn-quick-plan') || e.target.closest('.btn-quick-watch')) return;
       const trend = state.trends.find(t => t.id === card.dataset.id);
-      if (trend) openTrendModal(trend);
+      if (trend) openTrendModal(trend, false);
+    });
+  });
+
+  container.querySelectorAll('.btn-quick-watch').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const trend = state.trends.find(t => t.id === btn.dataset.id);
+      if (trend) openTrendModal(trend, true);
     });
   });
 
@@ -188,8 +285,7 @@ function renderTrendsList() {
 // ==========================================
 // 2. МОДАЛЬНОЕ ОКНО ТРЕНДА + ГРАФИК РОСТА
 // ==========================================
-function openTrendModal(trend) {
-  haptic('light');
+function openTrendModal(trend, autoPlayVideo = false) {
   state.selectedTrend = trend;
 
   const badge = document.getElementById('modalPlatformBadge');
@@ -198,7 +294,7 @@ function openTrendModal(trend) {
 
   document.getElementById('modalTitle').textContent = trend.title;
   document.getElementById('modalStartedAt').textContent = `${trend.startedAt} (${trend.daysActive} дн. назад)`;
-  document.getElementById('modalTotalViews').textContent = `${formatViews(trend.totalViews)} (${trend.videosCount.toLocaleString('ru-RU')} клипов)`;
+  document.getElementById('modalTotalViews').textContent = `${formatViews(trend.totalViews)} (${(trend.videosCount || 0).toLocaleString('ru-RU')} клипов)`;
   document.getElementById('modalGrowth').textContent = `+${formatViews(trend.dailyGrowth)}/день (${trend.growthPercent})`;
   document.getElementById('modalViralScore').textContent = `${trend.viralScore}/100 • ER ${trend.engagementRate}`;
 
@@ -214,17 +310,18 @@ function openTrendModal(trend) {
 
   // Хэштеги
   const tagsWrap = document.getElementById('modalHashtags');
-  tagsWrap.innerHTML = (trend.hashtags || []).map(tag => `<span class="tag-chip">${tag}</span>`).join('');
+  tagsWrap.innerHTML = (trend.hashtags || []).map(tag => `<span class="tag-chip">${escapeHtml(tag)}</span>`).join('');
   tagsWrap.querySelectorAll('.tag-chip').forEach(chip => {
     chip.addEventListener('click', () => {
       navigator.clipboard?.writeText(chip.textContent);
+      hapticNotification('success');
       const old = chip.textContent;
       chip.textContent = 'Скопировано!';
       setTimeout(() => { chip.textContent = old; }, 900);
     });
   });
 
-  // Примеры реальных видео-оригиналов + встроенный YouTube / HTML5 видеоплеер прямо в карточке тренда
+  // Примеры видео и встроенный YouTube плеер
   const examples = trend.topExamples || [];
   const playerBox = document.getElementById('modalVideoPlayerBox');
   const exWrap = document.getElementById('modalExamples');
@@ -241,14 +338,13 @@ function openTrendModal(trend) {
     const ytDirect = ex.youtubeDirectUrl || `https://www.youtube.com/shorts/${ytId}`;
     const embedUrl = `https://www.youtube.com/embed/${ytId}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
 
-    // Показываем реальный кадр-обложку оригинального видео с большой кнопкой Play (или сразу живой YouTube iframe при нажатии Play)
     const stageContent = autoPlayIframe
       ? `
         <iframe
           width="100%"
           height="310"
           src="${embedUrl}"
-          title="${ex.title.replace(/"/g, '&quot;')}"
+          title="${escapeHtml(ex.title)}"
           frameborder="0"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           allowfullscreen
@@ -274,7 +370,7 @@ function openTrendModal(trend) {
           </button>
 
           <div style="position:absolute; bottom:12px; left:14px; right:14px; color:#fff; font-size:0.84rem; font-weight:700; text-shadow:0 2px 6px rgba(0,0,0,0.9);">
-            ${ex.author} — ${ex.title}
+            ${escapeHtml(ex.author)} — ${escapeHtml(ex.title)}
           </div>
         </div>
       `;
@@ -285,9 +381,9 @@ function openTrendModal(trend) {
       </div>
       <div class="video-player-caption" style="flex-wrap:wrap;">
         <div style="flex:1; min-width:200px;">
-          <strong>🎬 Видео #${idx + 1}: ${ex.author}</strong> — ${ex.title}
+          <strong>🎬 Видео #${idx + 1}: ${escapeHtml(ex.author)}</strong> — ${escapeHtml(ex.title)}
           <div style="color:#34d399; font-size:0.74rem; margin-top:3px;">
-            👁 ${ex.views} просмотров • ❤️ ${ex.likes || '120K'} • 🎵 ${trend.soundName}
+            👁 ${escapeHtml(ex.views)} просмотров • ❤️ ${escapeHtml(ex.likes || '120K')} • 🎵 ${escapeHtml(trend.soundName)}
           </div>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -328,8 +424,8 @@ function openTrendModal(trend) {
           onerror="this.style.display='none'"
         />
         <div class="video-card-info">
-          <div class="video-card-title">🎬 Видео #${i + 1}: ${ex.title}</div>
-          <div class="video-card-meta">Автор: <strong>${ex.author}</strong> • <span class="text-green">👁 ${ex.views}</span> • ⏱ ${ex.duration || '0:15'}</div>
+          <div class="video-card-title">🎬 Видео #${i + 1}: ${escapeHtml(ex.title)}</div>
+          <div class="video-card-meta">Автор: <strong>${escapeHtml(ex.author)}</strong> • <span class="text-green">👁 ${escapeHtml(ex.views)}</span> • ⏱ ${ex.duration || '0:15'}</div>
           ${ex.whatIsShown ? `<div style="font-size:0.72rem; color:#cbd5e1; margin-top:3px; opacity:0.88;">👁 Что на видео: ${escapeHtml(ex.whatIsShown)} ${ex.isForeign ? '<span style="color:#a5b4fc; font-size:0.68rem; margin-left:4px;">(🌐 переведено)</span>' : ''}</div>` : ''}
         </div>
         <div class="video-card-actions">
@@ -340,7 +436,7 @@ function openTrendModal(trend) {
     `;
   }).join('');
 
-  renderActiveVideoPlayer(0, false);
+  renderActiveVideoPlayer(0, autoPlayVideo);
 
   exWrap.querySelectorAll('.watch-inline-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -350,12 +446,20 @@ function openTrendModal(trend) {
 
   document.getElementById('modalOriginalLink').href = trend.originalUrl || '#';
 
-  document.getElementById('trendModal').classList.remove('hidden');
+  openModal('trendModal');
   renderTrendGrowthChart(trend.history || []);
+
+  if (autoPlayVideo) {
+    setTimeout(() => {
+      document.getElementById('modalVideoPlayerBox')?.scrollIntoView({ behavior: 'smooth' });
+    }, 150);
+  }
 }
 
 function renderTrendGrowthChart(history) {
-  const ctx = document.getElementById('trendGrowthChart').getContext('2d');
+  const canvas = document.getElementById('trendGrowthChart');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
   if (growthChartInstance) {
     growthChartInstance.destroy();
   }
@@ -408,7 +512,7 @@ function populateAiTrendSelect() {
   const sel = document.getElementById('aiTrendSelect');
   if (!sel) return;
   sel.innerHTML = state.trends.map(t =>
-    `<option value="${t.id}">[${t.platform.toUpperCase()}] ${t.title}</option>`
+    `<option value="${t.id}">[${t.platform.toUpperCase()}] ${escapeHtml(t.title)}</option>`
   ).join('');
 }
 
@@ -424,92 +528,121 @@ function jumpToAiWithTrend(trend) {
 
 async function runAiScenarioGenerator() {
   haptic('medium');
-  const selId = document.getElementById('aiTrendSelect').value;
+  const selId = document.getElementById('aiTrendSelect')?.value;
   const trend = state.trends.find(t => t.id === selId) || state.trends[0] || {};
-  const userNiche = document.getElementById('aiNicheInput').value.trim() || 'танцы / автозапчасти';
+  const userNiche = document.getElementById('aiNicheInput')?.value.trim() || 'танцы / автозапчасти';
 
   const container = document.getElementById('aiResultsContainer');
-  container.innerHTML = `<div class="section-box">Генерация сценариев под нишу «${userNiche}»...</div>`;
+  container.innerHTML = `<div class="section-box">⏳ Генерация сценариев под нишу «${escapeHtml(userNiche)}»...</div>`;
 
-  const res = await fetch('/api/generate-idea', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      trendTitle: trend.title,
-      trendSound: trend.soundName,
-      platform: trend.platform,
-      userNiche
-    })
-  });
-  const data = await res.json();
-  if (!data.ok) return;
-
-  const { scenarios, sound } = data.result;
-  container.innerHTML = scenarios.map(sc => `
-    <div class="ai-scenario-card">
-      <span class="scenario-badge">${sc.badge}</span>
-      <h3 style="font-size:0.98rem; margin-bottom:6px;">${sc.title}</h3>
-      <div class="scenario-step"><strong>🎯 Хук (Первые 3 сек):</strong><br>${sc.hook}</div>
-      <div class="scenario-step"><strong>🎬 Основное действие и переход:</strong><br>${sc.action}</div>
-      <div class="scenario-step"><strong>💬 Финал / Призыв к комментариям:</strong><br>${sc.cta}</div>
-      <button class="mini-action-btn save-sc-btn" style="margin-top:10px; width:100%; padding:9px;"
-        data-title="${sc.title.replace(/"/g, '&quot;')}"
-        data-notes="${(sc.hook + ' | ' + sc.action).replace(/"/g, '&quot;')}"
-        data-sound="${sound.replace(/"/g, '&quot;')}">
-        📋 Сохранить этот сценарий в Контент-план
-      </button>
-    </div>
-  `).join('');
-
-  container.querySelectorAll('.save-sc-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      await fetch('/api/plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: btn.dataset.title,
-          platform: trend.platform || 'tiktok',
-          category: `ИИ-Адаптация: ${userNiche}`,
-          nicheQuery: userNiche,
-          notes: btn.dataset.notes,
-          soundName: btn.dataset.sound,
-          status: 'idea'
-        })
-      });
-      await loadPlan();
-      btn.textContent = '✅ Сохранено в Контент-план!';
+  try {
+    const res = await fetch('/api/generate-idea', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trendTitle: trend.title || 'Трендовый звук',
+        trendSound: trend.soundName || 'Популярная музыка',
+        platform: trend.platform || 'tiktok',
+        userNiche
+      })
     });
-  });
+    const data = await res.json();
+    if (!data.ok || !data.result) {
+      throw new Error(data.error || 'Сбой генерации');
+    }
+
+    const { scenarios, sound } = data.result;
+    container.innerHTML = scenarios.map(sc => `
+      <div class="ai-scenario-card">
+        <span class="scenario-badge">${escapeHtml(sc.badge)}</span>
+        <h3 style="font-size:0.98rem; margin-bottom:6px;">${escapeHtml(sc.title)}</h3>
+        <div class="scenario-step"><strong>🎯 Хук (Первые 3 сек):</strong><br>${escapeHtml(sc.hook)}</div>
+        <div class="scenario-step"><strong>🎬 Основное действие и переход:</strong><br>${escapeHtml(sc.action)}</div>
+        <div class="scenario-step"><strong>💬 Финал / Призыв к комментариям:</strong><br>${escapeHtml(sc.cta)}</div>
+        <button class="mini-action-btn save-sc-btn" style="margin-top:10px; width:100%; padding:9px;"
+          data-title="${escapeHtml(sc.title)}"
+          data-notes="${escapeHtml(sc.hook + ' | ' + sc.action)}"
+          data-sound="${escapeHtml(sound || '')}">
+          📋 Сохранить этот сценарий в Контент-план
+        </button>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('.save-sc-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await fetch('/api/plan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: btn.dataset.title,
+              platform: trend.platform || 'tiktok',
+              category: `ИИ-Адаптация: ${userNiche}`,
+              nicheQuery: userNiche,
+              notes: btn.dataset.notes,
+              soundName: btn.dataset.sound,
+              status: 'idea'
+            })
+          });
+          hapticNotification('success');
+          await loadPlan();
+          btn.textContent = '✅ Сохранено в Контент-план!';
+        } catch (_) {
+          hapticNotification('error');
+          btn.textContent = '❌ Ошибка';
+        }
+      });
+    });
+  } catch (err) {
+    hapticNotification('error');
+    container.innerHTML = `
+      <div class="section-box" style="border-color: rgba(239, 68, 68, 0.4); text-align: center;">
+        <p style="color:#f87171; margin-bottom:8px;">⚠️ Не удалось сгенерировать сценарий</p>
+        <p class="muted-text">${escapeHtml(err.message || 'Ошибка сети')}</p>
+        <button id="retryAiGenBtn" class="primary-search-btn" style="margin-top:10px;">🔄 Повторить попытку</button>
+      </div>
+    `;
+    document.getElementById('retryAiGenBtn')?.addEventListener('click', runAiScenarioGenerator);
+  }
 }
 
 // ==========================================
 // 4. КОНТЕНТ-ПЛАН БЛОГЕРА
 // ==========================================
 async function loadPlan() {
-  const res = await fetch('/api/plan');
-  const data = await res.json();
-  state.plan = data.plan || [];
-  document.getElementById('navPlanCount').textContent = state.plan.length;
-  renderPlan();
+  try {
+    const res = await fetch('/api/plan');
+    const data = await res.json();
+    state.plan = data.plan || [];
+    document.getElementById('navPlanCount').textContent = state.plan.length;
+    renderPlan();
+  } catch (err) {
+    console.error('loadPlan error', err);
+  }
 }
 
 async function saveTrendToPlan(trend) {
   haptic('medium');
-  await fetch('/api/plan', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      trendId: trend.id,
-      title: trend.title,
-      platform: trend.platform,
-      category: trend.category,
-      nicheQuery: state.query || trend.category,
-      notes: trend.howToFilm,
-      soundName: trend.soundName,
-      status: 'idea'
-    })
-  });
-  await loadPlan();
+  try {
+    await fetch('/api/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trendId: trend.id,
+        title: trend.title,
+        platform: trend.platform,
+        category: trend.category,
+        nicheQuery: state.query || trend.category,
+        notes: trend.howToFilm,
+        soundName: trend.soundName,
+        status: 'idea'
+      })
+    });
+    hapticNotification('success');
+    await loadPlan();
+  } catch (_) {
+    hapticNotification('error');
+  }
 }
 
 function renderPlan() {
@@ -533,13 +666,13 @@ function renderPlan() {
           <option value="done" ${item.status === 'done' ? 'selected' : ''}>✅ Готово</option>
         </select>
       </div>
-      <h4 style="font-size:0.95rem; margin-bottom:6px;">${item.title}</h4>
-      <div class="trend-sound-line">🎵 ${item.soundName}</div>
-      <p class="muted-text" style="margin-bottom:8px;">📝 ${item.notes || 'Без заметок'}</p>
+      <h4 style="font-size:0.95rem; margin-bottom:6px;">${escapeHtml(item.title)}</h4>
+      <div class="trend-sound-line">🎵 ${escapeHtml(item.soundName || 'Оригинальный звук')}</div>
+      <p class="muted-text" style="margin-bottom:8px;">📝 ${escapeHtml(item.notes || 'Без заметок')}</p>
       <div class="card-footer">
         <span>Добавлено: ${item.createdAt}</span>
         <div style="display:flex; gap:6px;">
-          <button class="mini-action-btn view-plan-videos-btn" data-trend-id="${item.trendId}" data-title="${item.title.replace(/"/g, '&quot;')}">▶️ Смотреть видео</button>
+          <button class="mini-action-btn view-plan-videos-btn" data-trend-id="${item.trendId || ''}" data-title="${escapeHtml(item.title)}">▶️ Смотреть видео</button>
           <button class="disconnect-btn del-plan-btn" data-id="${item.id}">Удалить</button>
         </div>
       </div>
@@ -550,25 +683,45 @@ function renderPlan() {
     btn.addEventListener('click', () => {
       const tId = btn.dataset.trendId;
       const found = state.trends.find(t => t.id === tId) || state.trends[0];
-      if (found) openTrendModal(found);
+      if (found) openTrendModal(found, true);
     });
   });
 
   container.querySelectorAll('.plan-status-select').forEach(sel => {
     sel.addEventListener('change', async () => {
-      await fetch(`/api/plan/${sel.dataset.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: sel.value })
-      });
-      await loadPlan();
+      try {
+        await fetch(`/api/plan/${sel.dataset.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: sel.value })
+        });
+        hapticSelection();
+        await loadPlan();
+      } catch (_) {}
     });
   });
 
   container.querySelectorAll('.del-plan-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
-      await fetch(`/api/plan/${btn.dataset.id}`, { method: 'DELETE' });
-      await loadPlan();
+      const confirmDelete = () => {
+        return new Promise((resolve) => {
+          if (tg?.showConfirm) {
+            tg.showConfirm('Удалить эту идею из контент-плана?', resolve);
+          } else {
+            resolve(window.confirm('Удалить эту идею из контент-плана?'));
+          }
+        });
+      };
+      const ok = await confirmDelete();
+      if (!ok) return;
+
+      try {
+        await fetch(`/api/plan/${btn.dataset.id}`, { method: 'DELETE' });
+        hapticNotification('success');
+        await loadPlan();
+      } catch (_) {
+        hapticNotification('error');
+      }
     });
   });
 }
@@ -577,26 +730,31 @@ function renderPlan() {
 // 5. АККАУНТЫ YOUTUBE, TIKTOK, INSTAGRAM
 // ==========================================
 async function loadAccounts() {
-  const res = await fetch('/api/accounts');
-  const data = await res.json();
-  state.accounts = data.accounts || [];
+  try {
+    const res = await fetch('/api/accounts');
+    const data = await res.json();
+    state.accounts = data.accounts || [];
 
-  // Подставляем сохранённые API-ключи в поля ввода, чтобы они не пропадали при обновлении страницы
-  if (data.apiConfig) {
-    const ytInput = document.getElementById('cfgYoutubeKey');
-    const rpInput = document.getElementById('cfgRapidKey');
-    const tgInput = document.getElementById('cfgTelegramToken');
-    if (ytInput && data.apiConfig.youtubeApiKey) ytInput.value = data.apiConfig.youtubeApiKey;
-    if (rpInput && data.apiConfig.rapidApiKey) rpInput.value = data.apiConfig.rapidApiKey;
-    if (tgInput && data.apiConfig.telegramBotToken) tgInput.value = data.apiConfig.telegramBotToken;
+    // Подставляем сохранённые API-ключи в поля ввода
+    if (data.apiConfig) {
+      const ytInput = document.getElementById('cfgYoutubeKey');
+      const rpInput = document.getElementById('cfgRapidKey');
+      const tgInput = document.getElementById('cfgTelegramToken');
+      if (ytInput && data.apiConfig.hasYoutubeKey) ytInput.placeholder = `Активен (${data.apiConfig.maskedYoutubeKey || 'OK'})`;
+      if (rpInput && data.apiConfig.hasRapidApiKey) rpInput.placeholder = `Активен (${data.apiConfig.maskedRapidApiKey || 'OK'})`;
+      if (tgInput && data.apiConfig.hasTelegramToken) tgInput.placeholder = `Активен (${data.apiConfig.maskedTelegramToken || 'OK'})`;
+    }
+
+    renderAccounts();
+    renderHeaderAccountPills();
+  } catch (err) {
+    console.error('loadAccounts error', err);
   }
-
-  renderAccounts();
-  renderHeaderAccountPills();
 }
 
 function renderHeaderAccountPills() {
   const wrap = document.getElementById('headerAccountsPills');
+  if (!wrap) return;
   const icons = { youtube: '▶️', tiktok: '🎵', instagram: '📸' };
   wrap.innerHTML = ['youtube', 'tiktok', 'instagram'].map(plat => {
     const acc = state.accounts.find(a => a.platform === plat);
@@ -611,6 +769,7 @@ function renderHeaderAccountPills() {
 
 function renderAccounts() {
   const container = document.getElementById('accountsCardsContainer');
+  if (!container) return;
   const platformsMeta = [
     { key: 'youtube', title: 'YouTube / Shorts', icon: '▶️' },
     { key: 'tiktok', title: 'TikTok Аккаунт', icon: '🎵' },
@@ -627,7 +786,7 @@ function renderAccounts() {
             <h4>${meta.title} ${acc.connected ? `<span style="color:#34d399; font-size:0.75rem;">● Вход выполнен</span>` : ''}</h4>
             <div class="acc-meta">
               ${acc.connected
-                ? `<strong>${acc.username}</strong> • Ниша: ${acc.niche}`
+                ? `<strong>${escapeHtml(acc.username)}</strong> • Ниша: ${escapeHtml(acc.niche)}`
                 : 'Аккаунт не привязан'}
             </div>
             ${acc.connected ? `
@@ -656,12 +815,17 @@ function renderAccounts() {
 
   container.querySelectorAll('.btn-acc-disconnect').forEach(btn => {
     btn.addEventListener('click', async () => {
-      await fetch('/api/accounts/disconnect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ platform: btn.dataset.platform })
-      });
-      await loadAccounts();
+      try {
+        await fetch('/api/accounts/disconnect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ platform: btn.dataset.platform })
+        });
+        hapticNotification('success');
+        await loadAccounts();
+      } catch (_) {
+        hapticNotification('error');
+      }
     });
   });
 }
@@ -677,19 +841,27 @@ function openAuthModal(platform) {
   document.getElementById('authUsernameInput').value = `@my_${platform}_blog`;
   document.getElementById('authDisplayNameInput').value = `Мой ${platform.toUpperCase()} Канал`;
   document.getElementById('authNicheInput').value = 'Танцы, Авто, Запчасти';
-  document.getElementById('authModal').classList.remove('hidden');
+  openModal('authModal');
+}
+
+function openCustomPlanModal() {
+  document.getElementById('customPlanTitleInput').value = '';
+  document.getElementById('customPlanNotesInput').value = '';
+  openModal('customPlanModal');
 }
 
 // ==========================================
 // НАВИГАЦИЯ И ИНИЦИАЛИЗАЦИЯ СОБЫТИЙ
 // ==========================================
 function switchTab(tabId) {
-  haptic('light');
+  hapticSelection();
   document.querySelectorAll('.tab-view').forEach(v => v.classList.add('hidden'));
   document.getElementById(tabId)?.classList.remove('hidden');
 
   document.querySelectorAll('.nav-item').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.tab === tabId);
+    const active = btn.dataset.tab === tabId;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
 }
 
@@ -707,9 +879,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // Переключение платформ (Все, TikTok, YouTube, Instagram)
   document.querySelectorAll('.plat-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      haptic('light');
-      document.querySelectorAll('.plat-btn').forEach(b => b.classList.remove('active'));
+      hapticSelection();
+      document.querySelectorAll('.plat-btn').forEach(b => {
+        b.classList.remove('active');
+        b.setAttribute('aria-selected', 'false');
+      });
       btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
       state.platform = btn.dataset.platform;
       loadTrends();
     });
@@ -721,30 +897,30 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function triggerSearch(newQuery) {
     state.query = newQuery.trim();
-    searchInput.value = state.query;
-    clearBtn.classList.toggle('hidden', !state.query);
+    if (searchInput) searchInput.value = state.query;
+    clearBtn?.classList.toggle('hidden', !state.query);
     document.querySelectorAll('.chip').forEach(c => {
       c.classList.toggle('active', c.dataset.query.toLowerCase() === state.query.toLowerCase());
     });
     loadTrends();
   }
 
-  document.getElementById('runSearchBtn').addEventListener('click', () => {
+  document.getElementById('runSearchBtn')?.addEventListener('click', () => {
     triggerSearch(searchInput.value);
   });
 
-  searchInput.addEventListener('keydown', (e) => {
+  searchInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') triggerSearch(searchInput.value);
   });
 
-  clearBtn.addEventListener('click', () => {
+  clearBtn?.addEventListener('click', () => {
     triggerSearch('');
   });
 
   // Быстрые чипы категорий
   document.querySelectorAll('.chip').forEach(chip => {
     chip.addEventListener('click', () => {
-      haptic('light');
+      hapticSelection();
       triggerSearch(chip.dataset.query);
     });
   });
@@ -752,7 +928,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Фильтр по времени жизни тренда (24ч, 3 дня, 7 дней, 30 дней)
   document.querySelectorAll('.time-pill').forEach(pill => {
     pill.addEventListener('click', () => {
-      haptic('light');
+      hapticSelection();
       document.querySelectorAll('.time-pill').forEach(p => p.classList.remove('active'));
       pill.classList.add('active');
       state.days = pill.dataset.days;
@@ -764,50 +940,66 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Точный диапазон дат старта тренда
   const todayStr = new Date().toISOString().split('T')[0];
-  document.getElementById('dateToInput').value = todayStr;
+  const dateToInput = document.getElementById('dateToInput');
+  if (dateToInput) dateToInput.value = todayStr;
 
-  document.getElementById('toggleCustomDatesBtn').addEventListener('click', () => {
-    document.getElementById('customDatesRow').classList.toggle('hidden');
+  document.getElementById('toggleCustomDatesBtn')?.addEventListener('click', () => {
+    document.getElementById('customDatesRow')?.classList.toggle('hidden');
   });
 
-  document.getElementById('applyDatesBtn').addEventListener('click', () => {
-    state.dateFrom = document.getElementById('dateFromInput').value;
-    state.dateTo = document.getElementById('dateToInput').value;
+  document.getElementById('applyDatesBtn')?.addEventListener('click', () => {
+    state.dateFrom = document.getElementById('dateFromInput')?.value || '';
+    state.dateTo = document.getElementById('dateToInput')?.value || '';
     state.days = 'all';
     document.querySelectorAll('.time-pill').forEach(p => p.classList.remove('active'));
     loadTrends();
   });
 
   // Сортировка
-  document.getElementById('sortBySelect').addEventListener('change', (e) => {
+  document.getElementById('sortBySelect')?.addEventListener('change', (e) => {
     state.sortBy = e.target.value;
     loadTrends();
   });
 
-  // Модальное окно тренда
-  document.getElementById('closeModalBtn').addEventListener('click', () => {
-    document.getElementById('trendModal').classList.add('hidden');
+  // Закрытие модальных окон (кнопки ✕)
+  document.getElementById('closeModalBtn')?.addEventListener('click', closeAllModals);
+  document.getElementById('closeAuthModalBtn')?.addEventListener('click', closeAllModals);
+  document.getElementById('closeCustomPlanModalBtn')?.addEventListener('click', closeAllModals);
+
+  // Закрытие по клику на темный фон (backdrop)
+  document.querySelectorAll('.modal-backdrop').forEach(modal => {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeAllModals();
+    });
   });
 
-  document.getElementById('modalAdaptAiBtn').addEventListener('click', () => {
-    document.getElementById('trendModal').classList.add('hidden');
+  // Закрытие по клавише Escape
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllModals();
+  });
+
+  document.getElementById('modalAdaptAiBtn')?.addEventListener('click', () => {
+    closeAllModals();
     if (state.selectedTrend) jumpToAiWithTrend(state.selectedTrend);
   });
 
-  document.getElementById('modalSavePlanBtn').addEventListener('click', async () => {
+  document.getElementById('modalSavePlanBtn')?.addEventListener('click', async () => {
     if (state.selectedTrend) {
       await saveTrendToPlan(state.selectedTrend);
-      document.getElementById('modalSavePlanBtn').textContent = '✅ Добавлено в план!';
-      setTimeout(() => {
-        document.getElementById('modalSavePlanBtn').textContent = '📋 В контент-план';
-      }, 1500);
+      const btn = document.getElementById('modalSavePlanBtn');
+      if (btn) {
+        btn.textContent = '✅ Добавлено в план!';
+        setTimeout(() => {
+          btn.textContent = '📋 В контент-план';
+        }, 1500);
+      }
     }
   });
 
   // ИИ-Сценарист
-  document.getElementById('generateAiBtn').addEventListener('click', runAiScenarioGenerator);
+  document.getElementById('generateAiBtn')?.addEventListener('click', runAiScenarioGenerator);
 
-  // Контент-план
+  // Контент-план фильтрация
   document.querySelectorAll('.plan-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.plan-tab').forEach(t => t.classList.remove('active'));
@@ -817,69 +1009,88 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  document.getElementById('addCustomPlanBtn').addEventListener('click', async () => {
-    const title = prompt('Введите название идеи или тренда для съёмки:');
-    if (!title) return;
-    const notes = prompt('Короткая заметка (что снять, какой звук или реквизит):') || '';
-    await fetch('/api/plan', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title,
-        platform: 'tiktok',
-        category: 'Своя идея',
-        notes,
-        status: 'idea'
-      })
-    });
-    await loadPlan();
+  // Добавление своей идеи через модальное окно (вместо window.prompt)
+  document.getElementById('addCustomPlanBtn')?.addEventListener('click', openCustomPlanModal);
+
+  document.getElementById('confirmAddCustomPlanBtn')?.addEventListener('click', async () => {
+    const title = document.getElementById('customPlanTitleInput')?.value.trim();
+    const notes = document.getElementById('customPlanNotesInput')?.value.trim() || '';
+    if (!title) {
+      alert('Укажите название идеи или тренда');
+      return;
+    }
+    try {
+      await fetch('/api/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          platform: 'tiktok',
+          category: 'Своя идея',
+          notes,
+          status: 'idea'
+        })
+      });
+      hapticNotification('success');
+      closeAllModals();
+      await loadPlan();
+    } catch (_) {
+      hapticNotification('error');
+    }
   });
 
-  // Вход в аккаунты
-  document.getElementById('closeAuthModalBtn').addEventListener('click', () => {
-    document.getElementById('authModal').classList.add('hidden');
+  // Подтверждение входа в аккаунт
+  document.getElementById('confirmAuthBtn')?.addEventListener('click', async () => {
+    const username = document.getElementById('authUsernameInput')?.value.trim();
+    const displayName = document.getElementById('authDisplayNameInput')?.value.trim();
+    const niche = document.getElementById('authNicheInput')?.value.trim();
+
+    try {
+      await fetch('/api/accounts/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: state.authTargetPlatform,
+          username,
+          displayName,
+          niche
+        })
+      });
+      hapticNotification('success');
+      closeAllModals();
+      await loadAccounts();
+    } catch (_) {
+      hapticNotification('error');
+    }
   });
 
-  document.getElementById('confirmAuthBtn').addEventListener('click', async () => {
-    const username = document.getElementById('authUsernameInput').value.trim();
-    const displayName = document.getElementById('authDisplayNameInput').value.trim();
-    const niche = document.getElementById('authNicheInput').value.trim();
+  // Сохранение API ключей
+  document.getElementById('saveApiKeysBtn')?.addEventListener('click', async () => {
+    const youtubeApiKey = document.getElementById('cfgYoutubeKey')?.value || '';
+    const rapidApiKey = document.getElementById('cfgRapidKey')?.value || '';
+    const telegramBotToken = document.getElementById('cfgTelegramToken')?.value || '';
 
-    await fetch('/api/accounts/connect', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        platform: state.authTargetPlatform,
-        username,
-        displayName,
-        niche
-      })
-    });
-
-    document.getElementById('authModal').classList.add('hidden');
-    await loadAccounts();
+    try {
+      const res = await fetch('/api/settings/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ youtubeApiKey, rapidApiKey, telegramBotToken })
+      });
+      const data = await res.json();
+      hapticNotification('success');
+      const notice = document.getElementById('apiSaveNotice');
+      if (notice) {
+        notice.textContent = data.message || 'Ключи сохранены!';
+        notice.classList.remove('hidden');
+        setTimeout(() => notice.classList.add('hidden'), 3500);
+      }
+      loadTrends();
+    } catch (_) {
+      hapticNotification('error');
+    }
   });
 
-  // Сохранение API ключей (Вариант 1 + Вариант 2)
-  document.getElementById('saveApiKeysBtn').addEventListener('click', async () => {
-    const youtubeApiKey = document.getElementById('cfgYoutubeKey').value;
-    const rapidApiKey = document.getElementById('cfgRapidKey').value;
-    const telegramBotToken = document.getElementById('cfgTelegramToken').value;
-
-    const res = await fetch('/api/settings/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ youtubeApiKey, rapidApiKey, telegramBotToken })
-    });
-    const data = await res.json();
-    const notice = document.getElementById('apiSaveNotice');
-    notice.textContent = data.message || 'Ключи сохранены!';
-    notice.classList.remove('hidden');
-    setTimeout(() => notice.classList.add('hidden'), 3500);
-    loadTrends();
-  });
-
-  // Первоначальная загрузка данных
+  // Подгрузка дополнительных незаезженных идей
   const loadMoreBtn = document.getElementById('loadMoreTrendsBtn');
   if (loadMoreBtn) {
     loadMoreBtn.addEventListener('click', async () => {
@@ -894,14 +1105,19 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         const res = await fetch(`/api/trends/more?${params.toString()}`);
         const data = await res.json();
-        if (data.ok && Array.isArray(data.trends) && data.trends.length > 0) {
-          state.trends = [...state.trends, ...data.trends];
-          document.getElementById('count-all').textContent = state.trends.length;
-          const qText = state.query ? ` по запросу «${state.query}»` : '';
-          document.getElementById('resultsSummaryText').textContent = `Найдено трендов: ${state.trends.length}${qText}`;
-          renderTrendsList();
-          populateAiTrendSelect();
-          loadMoreBtn.textContent = `🌱 Показать ещё идеи (+${data.trends.length} добавлено • Загрузить волну #${state.extraPage})`;
+        if (data.ok && Array.isArray(data.trends)) {
+          if (data.trends.length > 0) {
+            state.trends = [...state.trends, ...data.trends];
+            document.getElementById('count-all').textContent = state.trends.length;
+            const qText = state.query ? ` по запросу «${escapeHtml(state.query)}»` : '';
+            document.getElementById('resultsSummaryText').textContent = `Найдено трендов: ${state.trends.length}${qText}`;
+            renderTrendsList();
+            populateAiTrendSelect();
+            loadMoreBtn.textContent = `🌱 Показать ещё идеи (+${data.trends.length} добавлено • Загрузить волну #${state.extraPage})`;
+          } else {
+            loadMoreBtn.textContent = 'Больше нет дополнительных идей в этой категории';
+            loadMoreBtn.disabled = true;
+          }
         }
       } catch (e) {
         loadMoreBtn.textContent = '🌱 Показать ещё идеи (менее популярные и незаезженные тренды)';

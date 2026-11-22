@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>TrendRadar — Тренды YouTube, TikTok, Instagram</title>
   <!-- Telegram Mini App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -29,25 +29,26 @@
     <!-- ========================================== -->
     <!-- ВКЛАДКА 1: ЛЕНТА ТРЕНДОВ И УМНЫЕ ФИЛЬТРЫ   -->
     <!-- ========================================== -->
-    <main id="tab-trends" class="tab-view active">
+    <main id="tab-trends" class="tab-view active" role="tabpanel" aria-labelledby="nav-tab-trends">
       <!-- Переключатель 3 платформ -->
-      <div class="platform-tabs">
-        <button class="plat-btn active" data-platform="all">
+      <div class="platform-tabs" role="tablist" aria-label="Платформы">
+        <button class="plat-btn active" data-platform="all" role="tab" aria-selected="true">
           🌐 Все <span class="plat-count" id="count-all">9</span>
         </button>
-        <button class="plat-btn plat-tt" data-platform="tiktok">
+        <button class="plat-btn plat-tt" data-platform="tiktok" role="tab" aria-selected="false">
           🎵 TikTok
         </button>
-        <button class="plat-btn plat-yt" data-platform="youtube">
+        <button class="plat-btn plat-yt" data-platform="youtube" role="tab" aria-selected="false">
           ▶️ YouTube
         </button>
-        <button class="plat-btn plat-ig" data-platform="instagram">
+        <button class="plat-btn plat-ig" data-platform="instagram" role="tab" aria-selected="false">
           📸 Instagram
         </button>
       </div>
 
       <!-- Поисковый фильтр по нише / теме (танцы, запчасти, машины, мемы и т.д.) -->
       <section class="filter-card">
+        <label for="nicheSearchInput" class="visually-hidden">Поиск по нише или теме:</label>
         <div class="search-input-wrap">
           <span class="search-icon">🔎</span>
           <input
@@ -55,8 +56,9 @@
             id="nicheSearchInput"
             placeholder="Любая тема: мемы, юмор, влог, рецепты, кино, спорт..."
             autocomplete="off"
+            aria-label="Поиск по теме"
           />
-          <button id="clearSearchBtn" class="clear-btn hidden" title="Очистить">✕</button>
+          <button id="clearSearchBtn" class="clear-btn hidden" title="Очистить" aria-label="Очистить поиск">✕</button>
           <button id="runSearchBtn" class="primary-search-btn">Найти</button>
         </div>
 
@@ -91,11 +93,11 @@
           <!-- Выбор точного диапазона дат старта тренда -->
           <div class="custom-dates-row hidden" id="customDatesRow">
             <div class="date-field">
-              <label>Начал набирать с:</label>
+              <label for="dateFromInput">Начал набирать с:</label>
               <input type="date" id="dateFromInput" />
             </div>
             <div class="date-field">
-              <label>По текущий день:</label>
+              <label for="dateToInput">По текущий день:</label>
               <input type="date" id="dateToInput" />
             </div>
             <button id="applyDatesBtn" class="apply-date-btn">Применить</button>
@@ -135,7 +137,7 @@
     <!-- ========================================== -->
     <!-- ВКЛАДКА 2: ИИ-СЦЕНАРИСТ ПОД НИШУ БЛОГЕРА   -->
     <!-- ========================================== -->
-    <main id="tab-ai" class="tab-view hidden">
+    <main id="tab-ai" class="tab-view hidden" role="tabpanel" aria-labelledby="nav-tab-ai">
       <section class="section-box">
         <h2>✨ ИИ-Адаптация тренда под вашу тему</h2>
         <p class="muted-text">
@@ -143,12 +145,12 @@
         </p>
 
         <div class="form-group">
-          <label>1. Выберите тренд за основу (или оставьте универсальный):</label>
+          <label for="aiTrendSelect">1. Выберите тренд за основу (или оставьте универсальный):</label>
           <select id="aiTrendSelect" class="full-input"></select>
         </div>
 
         <div class="form-group">
-          <label>2. О чём вы хотите снять видео? (Ваша ниша / ключевое слово):</label>
+          <label for="aiNicheInput">2. О чём вы хотите снять видео? (Ваша ниша / ключевое слово):</label>
           <input
             type="text"
             id="aiNicheInput"
@@ -169,7 +171,7 @@
     <!-- ========================================== -->
     <!-- ВКЛАДКА 3: КОНТЕНТ-ПЛАН БЛОГЕРА            -->
     <!-- ========================================== -->
-    <main id="tab-plan" class="tab-view hidden">
+    <main id="tab-plan" class="tab-view hidden" role="tabpanel" aria-labelledby="nav-tab-plan">
       <section class="section-box">
         <div class="plan-header-row">
           <div>
@@ -193,7 +195,7 @@
     <!-- ========================================== -->
     <!-- ВКЛАДКА 4: ВХОД В АККАУНТЫ И LIVE API      -->
     <!-- ========================================== -->
-    <main id="tab-accounts" class="tab-view hidden">
+    <main id="tab-accounts" class="tab-view hidden" role="tabpanel" aria-labelledby="nav-tab-accounts">
       <section class="section-box">
         <h2>👤 Вход в аккаунты соцсетей</h2>
         <p class="muted-text">
@@ -241,17 +243,17 @@
         </div>
 
         <div class="form-group" style="margin-top:14px;">
-          <label>🔑 YouTube Data API v3 Key (Вариант 1 — Живой поиск Shorts):</label>
+          <label for="cfgYoutubeKey">🔑 YouTube Data API v3 Key (Вариант 1 — Живой поиск Shorts):</label>
           <input type="password" id="cfgYoutubeKey" class="full-input" placeholder="AIzaSy..." />
         </div>
 
         <div class="form-group">
-          <label>⚡ RapidAPI Key (Вариант 2 — Живой парсинг TikTok & Instagram):</label>
+          <label for="cfgRapidKey">⚡ RapidAPI Key (Вариант 2 — Живой парсинг TikTok & Instagram):</label>
           <input type="password" id="cfgRapidKey" class="full-input" placeholder="Ваш X-RapidAPI-Key..." />
         </div>
 
         <div class="form-group">
-          <label>🤖 Telegram Bot Token (от @BotFather для работы бота):</label>
+          <label for="cfgTelegramToken">🤖 Telegram Bot Token (от @BotFather для работы бота):</label>
           <input type="password" id="cfgTelegramToken" class="full-input" placeholder="123456789:AAH..." />
         </div>
 
@@ -265,11 +267,11 @@
     <!-- ========================================== -->
     <!-- МОДАЛЬНОЕ ОКНО: ДЕТАЛЬНАЯ КАРТОЧКА ТРЕНДА  -->
     <!-- ========================================== -->
-    <div id="trendModal" class="modal-backdrop hidden">
+    <div id="trendModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-sheet">
         <div class="modal-top-bar">
           <span id="modalPlatformBadge" class="plat-pill">TikTok</span>
-          <button id="closeModalBtn" class="icon-close-btn">✕</button>
+          <button id="closeModalBtn" class="icon-close-btn" aria-label="Закрыть">✕</button>
         </div>
 
         <h3 id="modalTitle" class="modal-title">Название тренда</h3>
@@ -350,11 +352,11 @@
     <!-- ========================================== -->
     <!-- МОДАЛЬНОЕ ОКНО: ВХОД В АККАУНТ СОЦСЕТИ     -->
     <!-- ========================================== -->
-    <div id="authModal" class="modal-backdrop hidden">
+    <div id="authModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
       <div class="modal-sheet auth-sheet">
         <div class="modal-top-bar">
           <h3 id="authModalTitle">Вход в аккаунт</h3>
-          <button id="closeAuthModalBtn" class="icon-close-btn">✕</button>
+          <button id="closeAuthModalBtn" class="icon-close-btn" aria-label="Закрыть">✕</button>
         </div>
 
         <p class="muted-text" id="authModalSubtitle">
@@ -362,17 +364,17 @@
         </p>
 
         <div class="form-group">
-          <label>Ваш @username или ссылка на канал:</label>
+          <label for="authUsernameInput">Ваш @username или ссылка на канал:</label>
           <input type="text" id="authUsernameInput" class="full-input" placeholder="@my_super_blog" />
         </div>
 
         <div class="form-group">
-          <label>Название канала / Имя:</label>
+          <label for="authDisplayNameInput">Название канала / Имя:</label>
           <input type="text" id="authDisplayNameInput" class="full-input" placeholder="Блог про Авто и Танцы" />
         </div>
 
         <div class="form-group">
-          <label>Основная тематика (ниша) этого аккаунта:</label>
+          <label for="authNicheInput">Основная тематика (ниша) этого аккаунта:</label>
           <input type="text" id="authNicheInput" class="full-input" placeholder="Например: Запчасти, Машины, Танцы, Юмор" />
         </div>
 
@@ -382,21 +384,44 @@
       </div>
     </div>
 
+    <!-- ========================================== -->
+    <!-- МОДАЛЬНОЕ ОКНО: ДОБАВИТЬ СВОЮ ИДЕЮ В ПЛАН  -->
+    <!-- ========================================== -->
+    <div id="customPlanModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="customPlanModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-top-bar">
+          <h3 id="customPlanModalTitle">Добавить идею в план</h3>
+          <button id="closeCustomPlanModalBtn" class="icon-close-btn" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="form-group">
+          <label for="customPlanTitleInput">Название идеи или тренда:</label>
+          <input type="text" id="customPlanTitleInput" class="full-input" placeholder="Например: Обзор редкой детали под звук..." />
+        </div>
+        <div class="form-group">
+          <label for="customPlanNotesInput">Заметка (что снять, звук, сценарий):</label>
+          <textarea id="customPlanNotesInput" class="full-input" rows="3" placeholder="Снять на парковке, дроп на 3-й секунде..."></textarea>
+        </div>
+        <button id="confirmAddCustomPlanBtn" class="cta-gradient-btn">
+          ➕ Сохранить в Контент-план
+        </button>
+      </div>
+    </div>
+
     <!-- Нижняя панель навигации Telegram Mini App -->
-    <nav class="bottom-nav">
-      <button class="nav-item active" data-tab="tab-trends">
+    <nav class="bottom-nav" role="tablist" aria-label="Основная навигация">
+      <button class="nav-item active" data-tab="tab-trends" id="nav-tab-trends" role="tab" aria-selected="true" aria-controls="tab-trends">
         <span class="nav-icon">🔥</span>
         <span class="nav-label">Тренды</span>
       </button>
-      <button class="nav-item" data-tab="tab-ai">
+      <button class="nav-item" data-tab="tab-ai" id="nav-tab-ai" role="tab" aria-selected="false" aria-controls="tab-ai">
         <span class="nav-icon">✨</span>
         <span class="nav-label">Сценарист</span>
       </button>
-      <button class="nav-item" data-tab="tab-plan">
+      <button class="nav-item" data-tab="tab-plan" id="nav-tab-plan" role="tab" aria-selected="false" aria-controls="tab-plan">
         <span class="nav-icon">📋</span>
         <span class="nav-label">План (<span id="navPlanCount">0</span>)</span>
       </button>
-      <button class="nav-item" data-tab="tab-accounts">
+      <button class="nav-item" data-tab="tab-accounts" id="nav-tab-accounts" role="tab" aria-selected="false" aria-controls="tab-accounts">
         <span class="nav-icon">👤</span>
         <span class="nav-label">Аккаунты</span>
       </button>

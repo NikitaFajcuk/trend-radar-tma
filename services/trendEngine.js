@@ -834,7 +834,7 @@ function getCuratedTrends() {
 
 // Динамический генератор: создаёт ПО 3 ТРЕНДА НА КАЖДОЙ ПЛАТФОРМЕ (итого 9 трендов) для ЛЮБОГО запроса пользователя!
 function synthesizeNicheTrends(query) {
-  const cleanQuery = query.trim();
+  const cleanQuery = (typeof query === 'string' ? query : (query != null ? String(query) : '')).trim() || 'Популярное';
   const qLower = cleanQuery.toLowerCase();
   const slug = encodeURIComponent(cleanQuery);
 
@@ -994,17 +994,18 @@ async function fetchLiveYouTubeShorts({ query, dateFrom, apiKey }) {
   if (!apiKey) return [];
   try {
     const searchQuery = encodeURIComponent(`${query || 'тренды'} #shorts`);
-    const publishedAfter = dateFrom ? new Date(dateFrom).toISOString() : new Date(Date.now() - 30 * 86400000).toISOString();
+    const validDate = dateFrom && !isNaN(Date.parse(dateFrom)) ? new Date(dateFrom).toISOString() : new Date(Date.now() - 30 * 86400000).toISOString();
+    const publishedAfter = validDate;
     const searchUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoDuration=short&videoEmbeddable=true&order=viewCount&maxResults=6&q=${searchQuery}&publishedAfter=${publishedAfter}&key=${apiKey}`;
 
-    const res = await fetch(searchUrl);
+    const res = await fetch(searchUrl, { signal: AbortSignal.timeout(3500) });
     if (!res.ok) return [];
     const data = await res.json();
     if (!data.items || data.items.length === 0) return [];
 
     const videoIds = data.items.map(item => item.id.videoId).filter(Boolean).join(',');
     const statsUrl = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet&id=${videoIds}&key=${apiKey}`;
-    const statsRes = await fetch(statsUrl);
+    const statsRes = await fetch(statsUrl, { signal: AbortSignal.timeout(3500) });
     const statsData = statsRes.ok ? await statsRes.json() : { items: [] };
     const allLiveItems = statsData.items || [];
 
@@ -1079,7 +1080,8 @@ async function fetchLiveTikTokTrends({ query, rapidApiKey }) {
       headers: {
         'x-rapidapi-key': rapidApiKey,
         'x-rapidapi-host': 'tiktok-api23.p.rapidapi.com'
-      }
+      },
+      signal: AbortSignal.timeout(3500)
     });
     if (!res.ok) return [];
     const data = await res.json();
@@ -1141,9 +1143,9 @@ async function fetchLiveTikTokTrends({ query, rapidApiKey }) {
 }
 
 // Основная функция поиска и фильтрации трендов
-async function searchTrends({ platform = 'all', query = '', days = 'all', dateFrom = '', dateTo = '', sortBy = 'viralScore', apiConfig = {} }) {
+async function searchTrends({ platform = 'all', query = '', days = 'all', dateFrom = '', dateTo = '', sortBy = 'viralScore', apiConfig = {} } = {}) {
   let results = getCuratedTrends();
-  const q = (query || '').trim().toLowerCase();
+  const q = (typeof query === 'string' ? query : (query != null ? String(query) : '')).trim().toLowerCase();
 
   // 1. Поиск по ключевому слову / нише
   if (q) {
@@ -1228,8 +1230,8 @@ async function searchTrends({ platform = 'all', query = '', days = 'all', dateFr
 }
 
 // Генератор дополнительных (менее популярных / андерграундных / растущих) идей при нажатии кнопки «Показать ещё идеи» (page >= 2)
-function generateMoreLessPopularTrends({ page = 2, platform = 'all', query = '' }) {
-  const cleanTopic = (query || '').trim() || 'Универсальный формат';
+function generateMoreLessPopularTrends({ page = 2, platform = 'all', query = '' } = {}) {
+  const cleanTopic = (typeof query === 'string' ? query : (query != null ? String(query) : '')).trim() || 'Универсальный формат';
   const slug = encodeURIComponent(cleanTopic);
   const pNum = Math.max(2, Number(page) || 2);
   const baseScore = Math.max(62, 89 - (pNum - 2) * 5); // С каждой страницей чуть менее попсовые, но перспективные идеи (88..65/100)

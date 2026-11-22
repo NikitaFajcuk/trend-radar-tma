@@ -5,6 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-verify.js"
+    "test": "node test-verify.js",
+    "test:ui": "node test-ui-audit.js",
+    "test:stress": "node test-backend-stress.js",
+    "test:all": "node test-verify.js && node test-ui-audit.js && node test-backend-stress.js"
   }
 }

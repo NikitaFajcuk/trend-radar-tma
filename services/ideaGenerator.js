@@ -1,8 +1,8 @@
 // ИИ-Генератор сценариев: адаптирует любой вирусный тренд под конкретную нишу блогера (например: танцы, автозапчасти, кулинария, влог)
 
-function generateAdaptedIdeas({ trendTitle, trendSound, platform, userNiche }) {
-  const niche = (userNiche || 'Мой блог').trim();
-  const sound = trendSound || 'Трендовый бит с дропом на 0:03';
+function generateAdaptedIdeas({ trendTitle, trendSound, platform, userNiche } = {}) {
+  const niche = (typeof userNiche === 'string' ? userNiche : (userNiche != null ? String(userNiche) : 'Мой блог')).trim() || 'Мой блог';
+  const sound = (typeof trendSound === 'string' ? trendSound : (trendSound != null ? String(trendSound) : 'Трендовый бит с дропом на 0:03')).trim() || 'Трендовый бит с дропом на 0:03';
   const platName = platform === 'youtube' ? 'YouTube Shorts' : platform === 'instagram' ? 'Instagram Reels' : 'TikTok';
 
   return {

@@ -37,8 +37,13 @@ async function translateIfForeign(text) {
   }
 
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=${encodeURIComponent(clean.slice(0, 500))}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+    const encoded = encodeURIComponent(clean.slice(0, 500));
+    let url = `https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=auto&tl=ru&dt=t&q=${encoded}`;
+    let res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+    if (!res.ok) {
+      url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=${encoded}`;
+      res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
@@ -57,11 +62,14 @@ async function translateIfForeign(text) {
       detectedLang
     };
 
+    if (translationCache.size > 2000) translationCache.clear();
     translationCache.set(clean, result);
     return result;
   } catch (err) {
     // При таймауте или сетевой ошибке оставляем оригинальный текст
-    return { translatedText: clean, originalText: clean, isForeign: false, detectedLang: 'unknown' };
+    const fallback = { translatedText: clean, originalText: clean, isForeign: false, detectedLang: 'unknown' };
+    translationCache.set(clean, fallback);
+    return fallback;
   }
 }
 
