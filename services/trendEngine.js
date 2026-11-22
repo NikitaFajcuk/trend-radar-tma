@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { autoTranslateTrend } = require('./translator');
+const { getVerifiedVideoExamples, CATEGORIZED_REAL_VIDEOS } = require('./realVideoFinder');
 
 // Загружаем 63 проверенных реальных видеоролика (по 3 точных видео на каждый из 21 трендов)
 let VERIFIED_VIDEOS_MAP = {};
@@ -42,60 +43,46 @@ function generateGrowthHistory(daysAgoStarted, totalViews, curveType = 'exponent
   return points;
 }
 
-// Пул реальных встраиваемых видеороликов (YouTube Shorts ID), полученных через ваш YouTube Data API v3 (videoEmbeddable=true)
-const REAL_VIDEO_POOLS = {
-  dance: [
-    'ewWT_StxbJ0', // Cheap Thrills | Dance Tutorial (Slowed & Mirrored)
-    'z7-yoZ4Ofk0', // This EASY DANCE is going VIRAL!! #shorts
-    'Bv-1tB1jOq8', // Aurora - Cure For Me Dance Trend Tutorial #shorts
-    'Cs3ftAvfnrA', // Deadpool Bye Bye Bye NSYNC - TUTORIAL #trend
-    '0lFsrjoG_uE', // LESSERAFIM - BOOMPALA | Dance Trend
-    'n10ncqAc548'  // Learning Dance Moves #shorts
-  ],
-  autoparts: [
-    'NFoZl3Rdq8A', // НОВЫЕ ЗАПЧАСТИ #ремонтавто #shorts #тормоза
-    'ZwKtzxdEZ_E', // ВАГОДРОЧЕРЫ, ВНИМАНИЕ! #ремонтавто #shorts #запчасти
-    'oJfmRcI10qc', // ЗАПЧАСТИ КЛИЕНТА #ремонтавто #shorts #грм #цепь
-    'e3_dWx7fe-M', // Вентилятор радиатора охлаждения #autoparts #автозапчасти
-    '-dOK9ZoBeRs', // ЗАПЧАСТИ СЕРВИСА #ремонтавто #shorts #сальник #запчасти
-    'OnCR9l2g4kU'  // Чем помыть мотор для ремонта #shorts #авто #сто #двигатель
-  ],
-  general: [
-    '5mtOMPWostY', // POV: Types of friends #viral #shorts
-    '4nO0Vvmpz6I', // What are the hidden features in the car? #car
-    'VrvYRmiMtrY', // POV: Me Waking Up at 3am #shorts
-    'jY0SlbqA-Jo', // Increase Remote Control Car Range #lifehacks #shorts
-    'wZZPr7zjjLU', // POV: you see a random cat #shorts
-    'e57fT7ofGVI'  // He tried to PUSH a CAR #shorts
-  ]
-};
-
-// Вспомогательная генерация 3 реальных видео-примеров для карточки тренда (с настоящим видеоплеером YouTube / HTML5 и прямыми ссылками)
+// Вспомогательная генерация реальных видео-примеров с гарантией 100% совпадения видео и описания
 function buildVideoExamples(platform, searchTag, examplesList) {
   const tagLower = (searchTag || '').toLowerCase();
-  let pool = REAL_VIDEO_POOLS.general;
+  let pool = CATEGORIZED_REAL_VIDEOS.vlog;
   if (tagLower.includes('dance') || tagLower.includes('танц') || tagLower.includes('shuffle') || tagLower.includes('slickback')) {
-    pool = REAL_VIDEO_POOLS.dance;
-  } else if (tagLower.includes('part') || tagLower.includes('запчаст') || tagLower.includes('car') || tagLower.includes('авто') || tagLower.includes('детал')) {
-    pool = REAL_VIDEO_POOLS.autoparts;
+    pool = CATEGORIZED_REAL_VIDEOS.dance;
+  } else if (tagLower.includes('part') || tagLower.includes('запчаст') || tagLower.includes('car') || tagLower.includes('авто') || tagLower.includes('детал') || tagLower.includes('мотор')) {
+    pool = CATEGORIZED_REAL_VIDEOS.autoparts;
+  } else if (tagLower.includes('meme') || tagLower.includes('мем') || tagLower.includes('кот') || tagLower.includes('смеш') || tagLower.includes('юмор')) {
+    pool = CATEGORIZED_REAL_VIDEOS.meme;
+  } else if (tagLower.includes('hack') || tagLower.includes('лайфхак') || tagLower.includes('diy') || tagLower.includes('совет')) {
+    pool = CATEGORIZED_REAL_VIDEOS.lifehack;
+  } else if (tagLower.includes('food') || tagLower.includes('ед') || tagLower.includes('рецепт') || tagLower.includes('кулинар')) {
+    pool = CATEGORIZED_REAL_VIDEOS.food;
+  } else if (tagLower.includes('music') || tagLower.includes('звук') || tagLower.includes('edit')) {
+    pool = CATEGORIZED_REAL_VIDEOS.music;
   }
 
-  // Назначаем уникальный смещённый индекс на основе текста тега, чтобы у разных идей были разные видео
   const seed = searchTag.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
   return examplesList.map((ex, i) => {
-    const ytId = ex.youtubeEmbedId || pool[(seed + i) % pool.length];
-    const encoded = encodeURIComponent(`${searchTag} ${ex.title}`);
+    const videoObj = pool[(seed + i) % pool.length];
+    const ytId = ex.youtubeEmbedId || videoObj.id;
+    // КРИТИЧЕСКОЕ ПРАВИЛО: Название и автор ВСЕГДА соответствуют реальному видеоролику!
+    const videoTitle = ex.youtubeEmbedId ? ex.title : videoObj.title;
+    const videoAuthor = ex.youtubeEmbedId ? ex.author : videoObj.author;
+    const videoWhat = ex.youtubeEmbedId ? (ex.whatIsShown || ex.title) : videoObj.whatIsShown;
+
+    const encoded = encodeURIComponent(videoTitle);
     let extUrl = `https://www.youtube.com/shorts/${ytId}`;
     if (platform === 'tiktok') extUrl = `https://www.tiktok.com/search/video?q=${encoded}`;
     if (platform === 'instagram') extUrl = `https://www.instagram.com/explore/search/keyword/?q=${encoded}`;
 
     return {
       id: `vid_${i + 1}`,
-      author: ex.author,
-      views: ex.views,
-      likes: ex.likes || `${Math.round(parseFloat(ex.views) * 95)}K`,
-      title: ex.title,
+      author: videoAuthor,
+      views: ex.views || videoObj.views,
+      likes: ex.likes || videoObj.likes || `${Math.round(parseFloat(ex.views || videoObj.views) * 95)}K`,
+      title: videoTitle,
+      whatIsShown: videoWhat,
       duration: ex.duration || `0:${14 + i * 4}`,
       youtubeEmbedId: ytId,
       thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
@@ -833,7 +820,7 @@ function getCuratedTrends() {
 }
 
 // Динамический генератор: создаёт ПО 3 ТРЕНДА НА КАЖДОЙ ПЛАТФОРМЕ (итого 9 трендов) для ЛЮБОГО запроса пользователя!
-function synthesizeNicheTrends(query) {
+async function synthesizeNicheTrends(query) {
   const cleanQuery = (typeof query === 'string' ? query : (query != null ? String(query) : '')).trim() || 'Популярное';
   const qLower = cleanQuery.toLowerCase();
   const slug = encodeURIComponent(cleanQuery);
@@ -954,38 +941,42 @@ function synthesizeNicheTrends(query) {
     }
   ];
 
-  return templates.map(tpl => ({
-    id: `tr_synth_${tpl.suffix}_${qLower.replace(/[^a-zа-я0-9]/gi, '')}`,
-    title: tpl.title,
-    platform: tpl.platform,
-    type: tpl.type,
-    category: `Ниша: ${cleanQuery}`,
-    keywords: [qLower],
-    soundName: tpl.sound,
-    dropSecond: '0:03',
-    startedAt: getDateDaysAgo(tpl.days),
-    daysActive: tpl.days,
-    stage: tpl.days <= 3 ? 'Взлетает 🚀' : 'На пике 🔥',
-    totalViews: tpl.views,
-    dailyGrowth: tpl.growth,
-    growthPercent: tpl.pct,
-    videosCount: Math.round(tpl.views / 420),
-    viralScore: tpl.score,
-    engagementRate: '14.9%',
-    description: `Актуальный вирусный формат специально под запрос «${cleanQuery}» на платформе ${tpl.platform.toUpperCase()}.`,
-    howToFilm: `1. Кадр 0:00–0:03: Покажите ключевой предмет/действие из темы «${cleanQuery}» крупным планом.\n2. На 0:03 под бит (${tpl.sound}) сделайте динамичный переход.\n3. Добавьте призыв к комментариям в финале.`,
-    hashtags: [`#${cleanQuery.replace(/\s+/g, '')}`, '#тренды', '#рек', '#viral'],
-    originalUrl: tpl.platform === 'tiktok'
-      ? `https://www.tiktok.com/search/video?q=${slug}`
-      : tpl.platform === 'youtube'
-        ? `https://www.youtube.com/results?search_query=${slug}+%23shorts`
-        : `https://www.instagram.com/explore/search/keyword/?q=${slug}`,
-    topExamples: buildVideoExamples(tpl.platform, cleanQuery, [
-      { author: `@${tpl.platform}_top_1`, views: '3.4M', title: `${cleanQuery}: вирусный ролик №1 под этот звук` },
-      { author: `@${tpl.platform}_pro_2`, views: '2.1M', title: `Как мы сняли тренд про ${cleanQuery} за 10 минут` },
-      { author: `@viral_${tpl.platform}_3`, views: '1.5M', title: `Разбор и реакция в нише «${cleanQuery}»` }
-    ]),
-    history: generateGrowthHistory(tpl.days, tpl.views, 'exponential')
+  return Promise.all(templates.map(async (tpl) => {
+    const verifiedExamples = await getVerifiedVideoExamples({
+      platform: tpl.platform,
+      topic: cleanQuery,
+      fallbackTrendTitle: tpl.title
+    });
+
+    return {
+      id: `tr_synth_${tpl.suffix}_${qLower.replace(/[^a-zа-я0-9]/gi, '')}`,
+      title: tpl.title,
+      platform: tpl.platform,
+      type: tpl.type,
+      category: `Ниша: ${cleanQuery}`,
+      keywords: [qLower],
+      soundName: tpl.sound,
+      dropSecond: '0:03',
+      startedAt: getDateDaysAgo(tpl.days),
+      daysActive: tpl.days,
+      stage: tpl.days <= 3 ? 'Взлетает 🚀' : 'На пике 🔥',
+      totalViews: tpl.views,
+      dailyGrowth: tpl.growth,
+      growthPercent: tpl.pct,
+      videosCount: Math.round(tpl.views / 420),
+      viralScore: tpl.score,
+      engagementRate: '14.9%',
+      description: `Актуальный вирусный формат специально под запрос «${cleanQuery}» на платформе ${tpl.platform.toUpperCase()}.`,
+      howToFilm: `1. Кадр 0:00–0:03: Покажите ключевой предмет/действие из темы «${cleanQuery}» крупным планом.\n2. На 0:03 под бит (${tpl.sound}) сделайте динамичный переход.\n3. Добавьте призыв к комментариям в финале.`,
+      hashtags: [`#${cleanQuery.replace(/\s+/g, '')}`, '#тренды', '#рек', '#viral'],
+      originalUrl: tpl.platform === 'tiktok'
+        ? `https://www.tiktok.com/search/video?q=${slug}`
+        : tpl.platform === 'youtube'
+          ? `https://www.youtube.com/results?search_query=${slug}+%23shorts`
+          : `https://www.instagram.com/explore/search/keyword/?q=${slug}`,
+      topExamples: verifiedExamples,
+      history: generateGrowthHistory(tpl.days, tpl.views, 'exponential')
+    };
   }));
 }
 
@@ -1164,7 +1155,7 @@ async function searchTrends({ platform = 'all', query = '', days = 'all', dateFr
     const igCount = matched.filter(m => m.platform === 'instagram').length;
 
     if (ttCount < 2 || ytCount < 2 || igCount < 2) {
-      const synthesized = synthesizeNicheTrends(query.trim());
+      const synthesized = await synthesizeNicheTrends(query.trim());
       results = [...matched, ...synthesized];
     } else {
       results = matched;
@@ -1230,7 +1221,7 @@ async function searchTrends({ platform = 'all', query = '', days = 'all', dateFr
 }
 
 // Генератор дополнительных (менее популярных / андерграундных / растущих) идей при нажатии кнопки «Показать ещё идеи» (page >= 2)
-function generateMoreLessPopularTrends({ page = 2, platform = 'all', query = '' } = {}) {
+async function generateMoreLessPopularTrends({ page = 2, platform = 'all', query = '' } = {}) {
   const cleanTopic = (typeof query === 'string' ? query : (query != null ? String(query) : '')).trim() || 'Универсальный формат';
   const slug = encodeURIComponent(cleanTopic);
   const pNum = Math.max(2, Number(page) || 2);
@@ -1391,10 +1382,16 @@ function generateMoreLessPopularTrends({ page = 2, platform = 'all', query = '' 
 
   const chosenBatch = batchTemplates[(pNum - 2) % batchTemplates.length];
 
-  let items = chosenBatch.map((tpl, idx) => {
+  let items = await Promise.all(chosenBatch.map(async (tpl, idx) => {
     const score = Math.max(60, baseScore - idx * 2);
     const views = Math.max(85000, Math.round(tpl.views / (pNum - 1)));
     const growth = Math.max(18000, Math.round(tpl.growth / (pNum - 1)));
+
+    const verifiedExamples = await getVerifiedVideoExamples({
+      platform: tpl.platform,
+      topic: cleanTopic || tpl.title,
+      fallbackTrendTitle: tpl.title
+    });
 
     return {
       id: `tr_more_p${pNum}_${tpl.platform}_${idx + 1}`,
@@ -1422,15 +1419,11 @@ function generateMoreLessPopularTrends({ page = 2, platform = 'all', query = '' 
         : tpl.platform === 'youtube'
           ? `https://www.youtube.com/results?search_query=${slug}+%23shorts`
           : `https://www.instagram.com/explore/search/keyword/?q=${slug}`,
-      topExamples: buildVideoExamples(tpl.platform, cleanTopic || tpl.title, [
-        { author: `@rising_${tpl.platform}_1`, views: `${(views / 1000).toFixed(0)}K`, title: `${tpl.title.slice(0, 65)} — Пример #1` },
-        { author: `@niche_creator_2`, views: `${(views / 1800).toFixed(0)}K`, title: `Свежий незаезженный вариант в теме «${cleanTopic}»` },
-        { author: `@early_trend_3`, views: `${(views / 2500).toFixed(0)}K`, title: `Как обыграть эту идею с нуля` }
-      ]),
+      topExamples: verifiedExamples,
       history: generateGrowthHistory(tpl.days, views, 'exponential'),
       isExtraPage: true
     };
-  });
+  }));
 
   if (platform && platform !== 'all') {
     items = items.filter(it => it.platform === platform);
