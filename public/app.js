@@ -417,16 +417,18 @@ function openTrendModal(trend, autoPlayVideo = false) {
     const thumbUrl = ex.thumbnailUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
     return `
       <div class="video-card-item ${i === 0 ? 'active-video' : ''}" data-idx="${i}">
-        <img
-          src="${thumbUrl}"
-          alt="Кадр"
-          style="width:68px; height:48px; object-fit:cover; border-radius:8px; border:1px solid rgba(255,255,255,0.15); flex-shrink:0;"
-          onerror="this.style.display='none'"
-        />
-        <div class="video-card-info">
-          <div class="video-card-title">🎬 Видео #${i + 1}: ${escapeHtml(ex.title)}</div>
-          <div class="video-card-meta">Автор: <strong>${escapeHtml(ex.author)}</strong> • <span class="text-green">👁 ${escapeHtml(ex.views)}</span> • ⏱ ${ex.duration || '0:15'}</div>
-          ${ex.whatIsShown ? `<div style="font-size:0.72rem; color:#cbd5e1; margin-top:3px; opacity:0.88;">👁 Что на видео: ${escapeHtml(ex.whatIsShown)} ${ex.isForeign ? '<span style="color:#a5b4fc; font-size:0.68rem; margin-left:4px;">(🌐 переведено)</span>' : ''}</div>` : ''}
+        <div class="video-card-main">
+          <img
+            src="${thumbUrl}"
+            alt="Кадр"
+            class="video-card-thumb"
+            onerror="this.style.display='none'"
+          />
+          <div class="video-card-info">
+            <div class="video-card-title">🎬 Видео #${i + 1}: ${escapeHtml(ex.title)}</div>
+            <div class="video-card-meta">Автор: <strong>${escapeHtml(ex.author)}</strong> • <span class="text-green">👁 ${escapeHtml(ex.views)}</span> • ⏱ ${ex.duration || '0:15'}</div>
+            ${ex.whatIsShown ? `<div class="video-card-desc">👁 Что на видео: ${escapeHtml(ex.whatIsShown)} ${ex.isForeign ? '<span style="color:#a5b4fc; font-size:0.68rem; margin-left:4px;">(🌐 переведено)</span>' : ''}</div>` : ''}
+          </div>
         </div>
         <div class="video-card-actions">
           <button class="watch-inline-btn" data-idx="${i}">▶️ Смотреть</button>
