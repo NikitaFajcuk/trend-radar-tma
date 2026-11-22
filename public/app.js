@@ -45,6 +45,16 @@ function getPlatformLabel(platform) {
   return platform;
 }
 
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 // ==========================================
 // 1. ЗАГРУЗКА И ОТРИСОВКА ТРЕНДОВ
 // ==========================================
@@ -108,6 +118,7 @@ function renderTrendsList() {
         <div class="plat-badges-group">
           <span class="plat-pill ${item.platform}">${getPlatformLabel(item.platform)}</span>
           <span class="stage-pill">${item.stage}</span>
+          ${item.isForeign ? '<span class="stage-pill" style="background:rgba(99,102,241,0.22); color:#a5b4fc; border:1px solid rgba(99,102,241,0.45); font-weight:600;" title="Описание переведено с иностранного языка">🌐 Переведено</span>' : ''}
         </div>
         <span class="viral-score-badge">🔥 ${item.viralScore}/100</span>
       </div>
@@ -193,7 +204,12 @@ function openTrendModal(trend) {
 
   document.getElementById('modalSoundName').textContent = trend.soundName;
   document.getElementById('modalDropSecond').textContent = trend.dropSecond || '0:03';
-  document.getElementById('modalDescription').textContent = trend.description;
+  const modalDescEl = document.getElementById('modalDescription');
+  if (trend.isForeign && trend.originalDescription) {
+    modalDescEl.innerHTML = `${escapeHtml(trend.description)}<div style="margin-top:6px; font-size:0.75rem; color:#a5b4fc; background:rgba(99,102,241,0.12); padding:5px 8px; border-radius:6px; border-left:2px solid #6366f1;">🌐 <em>Переведено с иностранного языка. Оригинал:</em> «${escapeHtml(trend.originalDescription)}»</div>`;
+  } else {
+    modalDescEl.textContent = trend.description;
+  }
   document.getElementById('modalHowToFilm').textContent = trend.howToFilm;
 
   // Хэштеги
@@ -314,7 +330,7 @@ function openTrendModal(trend) {
         <div class="video-card-info">
           <div class="video-card-title">🎬 Видео #${i + 1}: ${ex.title}</div>
           <div class="video-card-meta">Автор: <strong>${ex.author}</strong> • <span class="text-green">👁 ${ex.views}</span> • ⏱ ${ex.duration || '0:15'}</div>
-          ${ex.whatIsShown ? `<div style="font-size:0.72rem; color:#cbd5e1; margin-top:3px; opacity:0.88;">👁 Что на видео: ${ex.whatIsShown}</div>` : ''}
+          ${ex.whatIsShown ? `<div style="font-size:0.72rem; color:#cbd5e1; margin-top:3px; opacity:0.88;">👁 Что на видео: ${escapeHtml(ex.whatIsShown)} ${ex.isForeign ? '<span style="color:#a5b4fc; font-size:0.68rem; margin-left:4px;">(🌐 переведено)</span>' : ''}</div>` : ''}
         </div>
         <div class="video-card-actions">
           <button class="watch-inline-btn" data-idx="${i}">▶️ Смотреть</button>

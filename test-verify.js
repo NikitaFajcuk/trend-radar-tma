@@ -271,6 +271,40 @@ async function runFullTestSuite() {
     assert.ok(cssRes.body.includes('--bg-main'));
   });
 
+  // БЛОК 7: АВТОПЕРЕВОД ИНОСТРАННЫХ ОПИСАНИЙ И ТРЕНДОВ (НЕ UK, RU, EN)
+  console.log('\n🌐 БЛОК 7: Автоперевод иностранных видео и трендов');
+  const { translateIfForeign, autoTranslateTrend } = require('./services/translator');
+
+  await test('Русский, Украинский и Английский язык НЕ считаются иностранными и не переводятся', async () => {
+    const ru = await translateIfForeign('Сравнение оригинальных запчастей и дешевых аналогов');
+    assert.strictEqual(ru.isForeign, false, 'Русский не должен быть foreign');
+
+    const uk = await translateIfForeign('Огляд найкращих запчастин для автомобіля та поради водіям');
+    assert.strictEqual(uk.isForeign, false, 'Украинский не должен быть foreign');
+
+    const en = await translateIfForeign('Top viral dance challenge with brake pads sound in background');
+    assert.strictEqual(en.isForeign, false, 'Английский не должен быть foreign');
+  });
+
+  await test('Иностранные языки (испанский, хинди, французский и др.) распознаются как foreign и переводятся', async () => {
+    const es = await translateIfForeign('Nuevo truco para cambiar las pastillas de freno en casa');
+    assert.strictEqual(es.isForeign, true, 'Испанский должен быть foreign');
+    assert.ok(es.translatedText && es.translatedText !== es.originalText, 'Испанский текст должен быть переведён');
+
+    const trendObj = {
+      id: 'foreign_test',
+      title: 'Reparación fácil de motor',
+      description: 'Aprende cómo cambiar el filtro de aceite en cinco minutos paso a paso',
+      topExamples: [
+        { title: 'Tutoriel complet de réparation automobile', whatIsShown: 'Démontage complet du moteur', author: '@mecano' }
+      ]
+    };
+    const translated = await autoTranslateTrend(trendObj);
+    assert.strictEqual(translated.isForeign, true);
+    assert.ok(translated.description.length > 0);
+    assert.ok(translated.topExamples[0].isForeign);
+  });
+
   console.log('\n==============================================================');
   console.log(`📊 ИТОГИ ТЕСТИРОВАНИЯ: УСПЕШНО: ${passed} | ОШИБОК: ${failed}`);
   console.log('==============================================================');

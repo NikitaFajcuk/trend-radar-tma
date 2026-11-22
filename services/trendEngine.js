@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { autoTranslateTrend } = require('./translator');
 
 // Загружаем 63 проверенных реальных видеоролика (по 3 точных видео на каждый из 21 трендов)
 let VERIFIED_VIDEOS_MAP = {};
@@ -1220,7 +1221,10 @@ async function searchTrends({ platform = 'all', query = '', days = 'all', dateFr
     return b.viralScore - a.viralScore;
   });
 
-  return results;
+  // 7. Автоматический перевод описаний и названий для любых иностранных языков (все, кроме ru, uk, en)
+  const translatedResults = await Promise.all(results.map(trend => autoTranslateTrend(trend)));
+
+  return translatedResults;
 }
 
 // Генератор дополнительных (менее популярных / андерграундных / растущих) идей при нажатии кнопки «Показать ещё идеи» (page >= 2)
@@ -1430,7 +1434,8 @@ function generateMoreLessPopularTrends({ page = 2, platform = 'all', query = '' 
     items = items.filter(it => it.platform === platform);
   }
 
-  return items;
+  // Автоматический перевод иностранных текстов для дополнительных страниц
+  return Promise.all(items.map(trend => autoTranslateTrend(trend)));
 }
 
 module.exports = {

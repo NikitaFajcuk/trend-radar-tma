@@ -161,7 +161,7 @@ async function handleTelegramUpdate(token, webappUrl, update) {
         `🏷 Категория: *${t.category}*\n` +
         `🎵 Звук: _${t.soundName}_\n` +
         `🚀 Скорость: *${t.growthPercent}* (+${(t.dailyGrowth / 1000000).toFixed(1)}M/день) | Старт: \`${t.startedAt}\`\n` +
-        `💡 В чём суть: ${t.description.slice(0, 160)}...`
+        `💡 В чём суть: ${t.description.slice(0, 160)}...${t.isForeign ? ' _(🌐 переведено)_' : ''}`
       ).join('\n\n──────────────\n\n');
       await tgApiCall(token, 'sendMessage', {
         chat_id: chatId,
@@ -267,7 +267,7 @@ const server = http.createServer(async (req, res) => {
       const page = Number(parsedUrl.searchParams.get('page') || 2);
       const platform = parsedUrl.searchParams.get('platform') || 'all';
       const query = parsedUrl.searchParams.get('query') || '';
-      const moreTrends = generateMoreLessPopularTrends({ page, platform, query });
+      const moreTrends = await generateMoreLessPopularTrends({ page, platform, query });
       return sendJson(res, 200, {
         ok: true,
         page,
