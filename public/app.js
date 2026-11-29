@@ -215,8 +215,14 @@ function renderTrendsList() {
       <h3 class="trend-title">${escapeHtml(item.title)}</h3>
 
       <div class="trend-sound-line">
-        <span>🎵</span>
-        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.soundName)} (дроп ${item.dropSecond})</span>
+        <span class="cyber-sound-wave" aria-hidden="true">
+          <span class="wave-bar"></span>
+          <span class="wave-bar"></span>
+          <span class="wave-bar"></span>
+          <span class="wave-bar"></span>
+        </span>
+        <span class="sound-title-txt">${escapeHtml(item.soundName)}</span>
+        <span class="sound-drop-tag">⚡ ДРОП ${item.dropSecond || '0:03'}</span>
       </div>
 
       <div class="trend-metrics-row">
