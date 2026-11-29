@@ -156,6 +156,22 @@ const CATEGORIZED_REAL_VIDEOS = {
       whatIsShown: 'Макро-съёмка приготовления картофельного снека во фритюре.',
       views: '880K',
       likes: '79K'
+    },
+    {
+      id: 'Mt8IFlfJXK4',
+      author: '@RasoiWithNisha',
+      title: 'Extra Crunchy Sweet Potato Bites 🔥 ASMR Cooking',
+      whatIsShown: 'Приготовление ультра-хрустящих сладких снеков с чистейшим звуком ASMR.',
+      views: '1.4M',
+      likes: '130K'
+    },
+    {
+      id: 'LfHfodHb2ew',
+      author: '@PrimeRecipeASMR',
+      title: 'The Crispy Chicken Breast Ever ASMR Cooking',
+      whatIsShown: 'Аппетитная панировка и хрустящая корочка в макро-съёмке готовки.',
+      views: '3.1M',
+      likes: '290K'
     }
   ],
   music: [
@@ -174,6 +190,14 @@ const CATEGORIZED_REAL_VIDEOS = {
       whatIsShown: 'Плавный кинематографичный переход между кадрами под атмосферный трек.',
       views: '920K',
       likes: '84K'
+    },
+    {
+      id: 'SoBC2c5NO74',
+      author: '@Opener_Edits',
+      title: 'CUTOUT ANIMATION TUTORIAL | CapCut Edit Tutorial #shorts',
+      whatIsShown: 'Пошаговый разбор анимации вырезания объектов под динамичный музыкальный дроп.',
+      views: '1.5M',
+      likes: '140K'
     }
   ]
 };
@@ -266,8 +290,15 @@ async function getVerifiedVideoExamples({ platform = 'youtube', topic = '', fall
   // 2. Если поиск не вернул данных, берем из проверенного каталога нужной категории
   if (!realVideos || realVideos.length < 3) {
     const catPool = CATEGORIZED_REAL_VIDEOS[category] || CATEGORIZED_REAL_VIDEOS.vlog;
-    const missing = 3 - realVideos.length;
-    realVideos = [...realVideos, ...catPool.slice(0, missing)];
+    let poolIdx = 0;
+    while (realVideos.length < 3 && catPool.length > 0) {
+      const candidate = catPool[poolIdx % catPool.length];
+      if (!realVideos.some(v => v.id === candidate.id)) {
+        realVideos.push(candidate);
+      }
+      poolIdx++;
+      if (poolIdx > 20) break;
+    }
   }
 
   // 3. Формируем структуру с реальными данными (название и автор видео берутся из самого видео!)

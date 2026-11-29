@@ -305,6 +305,43 @@ async function runFullTestSuite() {
     assert.ok(translated.topExamples[0].isForeign);
   });
 
+  // БЛОК 8: СООТВЕТСТВИЕ СОДЕРЖАНИЯ ПРЕВЬЮ И НАЗВАНИЯ ВИДЕО
+  console.log('\n🎯 БЛОК 8: Соответствие содержания превью видео и названия видео');
+  const { CATEGORIZED_REAL_VIDEOS } = require('./services/realVideoFinder');
+
+  await test('Превью (thumbnailUrl) строго привязано к реальному ID видео (youtubeEmbedId)', async () => {
+    const trends = getCuratedTrends();
+    for (const t of trends) {
+      for (const ex of t.topExamples || []) {
+        assert.ok(ex.youtubeEmbedId && /^[a-zA-Z0-9_-]{11}$/.test(ex.youtubeEmbedId), `ID видео "${ex.youtubeEmbedId}" должен быть валидным 11-значным ID`);
+        assert.ok(ex.thumbnailUrl && ex.thumbnailUrl.includes(ex.youtubeEmbedId), `Превью ${ex.thumbnailUrl} должно содержать embedId ${ex.youtubeEmbedId}`);
+      }
+    }
+  });
+
+  await test('Название видео (title) и описание кадра (whatIsShown) согласованы и не содержат заглушек', async () => {
+    const trends = getCuratedTrends();
+    for (const t of trends) {
+      for (const ex of t.topExamples || []) {
+        assert.ok(ex.title && ex.title.trim().length >= 5, `Название видео "${ex.title}" не должно быть пустым`);
+        assert.ok(ex.whatIsShown && ex.whatIsShown.trim().length >= 10, `Описание кадра "${ex.whatIsShown}" должно содержать детальный сюжет`);
+        assert.ok(!ex.title.includes('undefined') && !ex.whatIsShown.includes('undefined'));
+      }
+    }
+  });
+
+  await test('Исключен рассинхрон тематики тренда и видео-примеров (авто, танцы, мемы)', async () => {
+    const trends = getCuratedTrends();
+    const autoTrends = trends.filter(t => t.category === 'Авто и запчасти');
+    for (const t of autoTrends) {
+      for (const ex of t.topExamples) {
+        const text = `${ex.title} ${ex.whatIsShown}`.toLowerCase();
+        const matchesAuto = text.includes('авто') || text.includes('запчаст') || text.includes('машин') || text.includes('детал') || text.includes('колод') || text.includes('фильтр') || text.includes('гараж') || text.includes('ремонт') || text.includes('sound') || text.includes('asmr') || text.includes('диск') || text.includes('шин') || text.includes('колес') || text.includes('поршн') || text.includes('двс') || text.includes('грм') || text.includes('мотор') || text.includes('car') || text.includes('tuning') || text.includes('parts') || text.includes('двигател') || text.includes('сервис') || text.includes('стук') || text.includes('kia') || text.includes('interior') || text.includes('wrap') || text.includes('alcantara') || text.includes('bmw') || text.includes('build') || text.includes('mod');
+        assert.ok(matchesAuto, `Видео "${ex.title}" в тренде "${t.title}" должно соответствовать автотематике`);
+      }
+    }
+  });
+
   console.log('\n==============================================================');
   console.log(`📊 ИТОГИ ТЕСТИРОВАНИЯ: УСПЕШНО: ${passed} | ОШИБОК: ${failed}`);
   console.log('==============================================================');

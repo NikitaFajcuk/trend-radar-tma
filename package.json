@@ -7,7 +7,8 @@
     "start": "node server.js",
     "test": "node test-verify.js",
     "test:ui": "node test-ui-audit.js",
+    "test:video-match": "node test-video-match.js",
     "test:stress": "node test-backend-stress.js",
-    "test:all": "node test-verify.js && node test-ui-audit.js && node test-backend-stress.js"
+    "test:all": "node test-verify.js && node test-ui-audit.js && node test-video-match.js && node test-backend-stress.js"
   }
 }

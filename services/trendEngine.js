@@ -793,11 +793,12 @@ function getCuratedTrends() {
         if (item.platform === 'tiktok') extUrl = `https://www.tiktok.com/search/video?q=${encoded}`;
         if (item.platform === 'instagram') extUrl = `https://www.instagram.com/explore/search/keyword/?q=${encoded}`;
 
-        // Очищаем описание от рекламных телефонов/ссылок или показываем точное описание кадра
+        // Очищаем описание от рекламных телефонов/ссылок или формируем точное описание кадра
         const rawDesc = (v.descriptionSnippet || '').replace(/https?:\/\/\S+/g, '').trim();
-        const hasSpam = /позвонить|адрес|maps|телеграм|telegram|8-\d{3}|\+7/i.test(rawDesc);
-        const cleanSceneDesc = (!rawDesc || hasSpam)
-          ? (originalDescriptions[i] || `Наглядный пример реализации тренда «${item.title}» в кадре`)
+        const hasSpam = /позвонить|адрес|maps|телеграм|telegram|8-\d{3}|\+7|санкт-петербург|ш\.\s*революции|корп\.|наши официальные|подпишитесь|subscribe/i.test(rawDesc);
+        const isTooShortOrJunk = !rawDesc || rawDesc.length < 12 || hasSpam;
+        const cleanSceneDesc = isTooShortOrJunk
+          ? `Сюжет ролика «${v.title}»: наглядная демонстрация и разбор в кадре.`
           : rawDesc;
 
         return {
