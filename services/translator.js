@@ -5,8 +5,60 @@
 
 const NON_FOREIGN_LANGS = new Set(['ru', 'uk', 'en']);
 
-// Кэш переводов в памяти, чтобы не нагружать сеть
+// Кэш УСПЕШНЫХ переводов с ограничением размера (FIFO/LRU-подобная очистка)
+const MAX_CACHE_SIZE = 2000;
 const translationCache = new Map();
+
+// Дедупликация одновременных запросов по одинаковому тексту
+const inFlightRequests = new Map();
+
+// Ограничитель параллельных HTTP-запросов к внешнему переводчику (защита от 429)
+const MAX_CONCURRENT_TRANSLATIONS = 5;
+let activeRequests = 0;
+const requestQueue = [];
+
+function runWithConcurrencyLimit(fn) {
+  return new Promise((resolve, reject) => {
+    const execute = async () => {
+      activeRequests++;
+      try {
+        resolve(await fn());
+      } catch (err) {
+        reject(err);
+      } finally {
+        activeRequests--;
+        if (requestQueue.length > 0) {
+          const next = requestQueue.shift();
+          next();
+        }
+      }
+    };
+
+    if (activeRequests < MAX_CONCURRENT_TRANSLATIONS) {
+      execute();
+    } else {
+      requestQueue.push(execute);
+    }
+  });
+}
+
+function setCacheEntry(key, value) {
+  if (translationCache.size >= MAX_CACHE_SIZE) {
+    // Удаляем самый старый ключ вместо полной очистки кэша
+    const oldestKey = translationCache.keys().next().value;
+    if (oldestKey !== undefined) translationCache.delete(oldestKey);
+  }
+  translationCache.set(key, value);
+}
+
+/**
+ * Извлекает только буквенные символы (удаляя эмодзи, пунктуацию, цифры, валюты и пробелы).
+ */
+function extractLettersOnly(str) {
+  return str
+    .replace(/[\p{Extended_Pictographic}\uFE0E\uFE0F\u200D]/gu, '')
+    .replace(/[^\p{L}]/gu, '');
+}
 
 /**
  * Проверяет текст и переводит его, если язык иностранный (не ru, uk, en).
@@ -23,53 +75,80 @@ async function translateIfForeign(text) {
     return { translatedText: clean, originalText: clean, isForeign: false, detectedLang: 'en' };
   }
 
-  // Быстрая эвристика: если в тексте есть кириллица (русский / украинский буквы є, і, ї, ґ) — не переводим
-  const hasCyrillic = /[\u0400-\u04FF]/.test(clean);
-  // Если чистый ASCII без латинских диакритических знаков (типичный английский) и нет экзотических знаков
-  const hasNonLatinNonCyrillic = /[^\u0000-\u007F\u0400-\u04FF\s\d.,!?'"()#@\-:;/]/.test(clean);
-
-  if (hasCyrillic && !hasNonLatinNonCyrillic) {
+  // Быстрая эвристика без сетевых запросов:
+  // 1) Только цифры/эмодзи/пунктуация без букв -> не переводим
+  const lettersOnly = extractLettersOnly(clean);
+  if (!lettersOnly) {
     return { translatedText: clean, originalText: clean, isForeign: false, detectedLang: 'ru' };
+  }
+
+  // 2) Если в тексте есть кириллица (ru/uk) и нет не-кириллических/не-латинских алфавитов (CJK, арабский и т.д.) -> не переводим
+  const hasCyrillic = /\p{Script=Cyrillic}/u.test(lettersOnly);
+  const hasForeignScript = /[^\p{Script=Cyrillic}\p{Script=Latin}]/u.test(lettersOnly);
+  if (hasCyrillic && !hasForeignScript) {
+    const isUkrainian = /[єіїґЄІЇҐ]/.test(lettersOnly);
+    return {
+      translatedText: clean,
+      originalText: clean,
+      isForeign: false,
+      detectedLang: isUkrainian ? 'uk' : 'ru'
+    };
   }
 
   if (translationCache.has(clean)) {
     return translationCache.get(clean);
   }
 
+  // Дедупликация: если перевод этой же строки уже в полёте, ждём его результат
+  if (inFlightRequests.has(clean)) {
+    return inFlightRequests.get(clean);
+  }
+
+  const promise = runWithConcurrencyLimit(async () => {
+    try {
+      const encoded = encodeURIComponent(clean.slice(0, 500));
+      let url = `https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=auto&tl=ru&dt=t&q=${encoded}`;
+      let res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+      if (!res.ok) {
+        url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=${encoded}`;
+        res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+
+      const detectedLang = (data[2] || 'en').toLowerCase();
+      const isForeign = !NON_FOREIGN_LANGS.has(detectedLang);
+
+      let translated = clean;
+      if (isForeign && Array.isArray(data[0])) {
+        translated = data[0].map(chunk => chunk[0] || '').join('').trim();
+      }
+
+      const result = {
+        translatedText: translated || clean,
+        originalText: clean,
+        isForeign,
+        detectedLang
+      };
+
+      setCacheEntry(clean, result);
+      return result;
+    } catch (_) {
+      // При таймауте или сетевой ошибке возвращаем оригинал, но НЕ отравляем кэш ошибкой
+      return {
+        translatedText: clean,
+        originalText: clean,
+        isForeign: false,
+        detectedLang: 'unknown'
+      };
+    }
+  });
+
+  inFlightRequests.set(clean, promise);
   try {
-    const encoded = encodeURIComponent(clean.slice(0, 500));
-    let url = `https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=auto&tl=ru&dt=t&q=${encoded}`;
-    let res = await fetch(url, { signal: AbortSignal.timeout(3500) });
-    if (!res.ok) {
-      url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=${encoded}`;
-      res = await fetch(url, { signal: AbortSignal.timeout(3500) });
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-
-    const detectedLang = (data[2] || 'en').toLowerCase();
-    const isForeign = !NON_FOREIGN_LANGS.has(detectedLang);
-
-    let translated = clean;
-    if (isForeign && Array.isArray(data[0])) {
-      translated = data[0].map(chunk => chunk[0] || '').join('').trim();
-    }
-
-    const result = {
-      translatedText: translated || clean,
-      originalText: clean,
-      isForeign,
-      detectedLang
-    };
-
-    if (translationCache.size > 2000) translationCache.clear();
-    translationCache.set(clean, result);
-    return result;
-  } catch (err) {
-    // При таймауте или сетевой ошибке оставляем оригинальный текст
-    const fallback = { translatedText: clean, originalText: clean, isForeign: false, detectedLang: 'unknown' };
-    translationCache.set(clean, fallback);
-    return fallback;
+    return await promise;
+  } finally {
+    inFlightRequests.delete(clean);
   }
 }
 
@@ -116,7 +195,22 @@ async function autoTranslateTrend(trend) {
   };
 }
 
+function getTranslatorStats() {
+  return {
+    cacheSize: translationCache.size,
+    inFlight: inFlightRequests.size,
+    activeRequests,
+    queuedRequests: requestQueue.length
+  };
+}
+
+function clearTranslationCache() {
+  translationCache.clear();
+}
+
 module.exports = {
   translateIfForeign,
-  autoTranslateTrend
+  autoTranslateTrend,
+  getTranslatorStats,
+  clearTranslationCache
 };

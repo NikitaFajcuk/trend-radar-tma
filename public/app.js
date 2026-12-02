@@ -339,13 +339,16 @@ function openTrendModal(trend, autoPlayVideo = false) {
       return;
     }
 
-    const ytId = ex.youtubeEmbedId || 'NFoZl3Rdq8A';
-    const thumbUrl = ex.thumbnailUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-    const ytDirect = ex.youtubeDirectUrl || `https://www.youtube.com/shorts/${ytId}`;
-    const embedUrl = `https://www.youtube.com/embed/${ytId}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+    const ytId = ex.youtubeEmbedId || '';
+    const isNativeVideo = !ytId;
+    const thumbUrl = ex.thumbnailUrl || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
+    const ytDirect = ytId ? (ex.youtubeDirectUrl || `https://www.youtube.com/shorts/${ytId}`) : '';
+    const embedUrl = ytId ? `https://www.youtube.com/embed/${ytId}?autoplay=1&rel=0&modestbranding=1&playsinline=1` : '';
+    const hasNativeMp4 = Boolean(ex.previewMp4);
 
-    const stageContent = autoPlayIframe
-      ? `
+    let stageContent = '';
+    if (autoPlayIframe && ytId) {
+      stageContent = `
         <iframe
           width="100%"
           height="310"
@@ -356,31 +359,51 @@ function openTrendModal(trend, autoPlayVideo = false) {
           allowfullscreen
           style="width:100%; height:310px; display:block; border:none; background:#000;">
         </iframe>
-      `
-      : `
-        <div id="realVideoPosterWrap" style="position:relative; width:100%; height:290px; background:#000; cursor:pointer; overflow:hidden; display:flex; align-items:center; justify-content:center;">
+      `;
+    } else if (autoPlayIframe && hasNativeMp4) {
+      stageContent = `
+        <video
+          src="${escapeHtml(ex.previewMp4)}"
+          poster="${escapeHtml(thumbUrl)}"
+          controls
+          autoplay
+          playsinline
+          style="width:100%; height:310px; display:block; background:#000; object-fit:contain;">
+        </video>
+      `;
+    } else {
+      const canInlinePlay = Boolean(ytId || hasNativeMp4);
+      stageContent = `
+        <div id="realVideoPosterWrap" data-playable="${canInlinePlay ? '1' : '0'}" style="position:relative; width:100%; height:290px; background:#08080c; cursor:pointer; overflow:hidden; display:flex; align-items:center; justify-content:center;">
+          ${thumbUrl ? `
           <img
             src="${thumbUrl}"
             alt="Превью видео"
             style="width:100%; height:100%; object-fit:cover; opacity:0.86; transition:transform 0.25s ease;"
             onerror="this.style.display='none'"
-          />
-          <div style="position:absolute; inset:0; background:linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.15) 45%, rgba(0,0,0,0.8) 100%);"></div>
+          />` : ''}
+          <div style="position:absolute; inset:0; background:linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.15) 45%, rgba(0,0,0,0.85) 100%);"></div>
 
           <div style="position:absolute; top:12px; left:12px; background:rgba(0,0,0,0.7); border:1px solid rgba(255,255,255,0.2); padding:4px 10px; border-radius:8px; font-size:0.75rem; font-weight:700; color:#fff;">
             🎬 Оригинальное видео-пример #${idx + 1} (${trend.platform.toUpperCase()})
           </div>
 
+          ${canInlinePlay ? `
           <button id="launchRealEmbedBtn" style="position:relative; z-index:2; background:linear-gradient(135deg, #ff2a2a, #e1306c); color:#fff; border:2px solid rgba(255,255,255,0.85); border-radius:99px; padding:14px 26px; font-size:0.95rem; font-weight:800; cursor:pointer; box-shadow:0 8px 25px rgba(255,42,42,0.5); display:flex; align-items:center; gap:9px;">
             ▶️ Воспроизвести оригинальное видео
-          </button>
+          </button>` : `
+          <a href="${ex.directUrl || trend.originalUrl}" target="_blank" rel="noopener" style="position:relative; z-index:2; background:linear-gradient(135deg, #ff2a5f, #2563eb); color:#fff; border:2px solid rgba(255,255,255,0.85); border-radius:99px; padding:14px 26px; font-size:0.95rem; font-weight:800; text-decoration:none; box-shadow:0 8px 25px rgba(37,99,235,0.45); display:flex; align-items:center; gap:9px;">
+            ↗ Открыть оригинал в ${trend.platform.toUpperCase()}
+          </a>`}
 
           <div style="position:absolute; bottom:12px; left:14px; right:14px; color:#fff; font-size:0.84rem; font-weight:700; text-shadow:0 2px 6px rgba(0,0,0,0.9);">
             ${escapeHtml(ex.author)} — ${escapeHtml(ex.title)}
           </div>
         </div>
       `;
+    }
 
+    const canInlinePlay = Boolean(ytId || hasNativeMp4);
     playerBox.innerHTML = `
       <div class="video-player-stage">
         ${stageContent}
@@ -393,12 +416,10 @@ function openTrendModal(trend, autoPlayVideo = false) {
           </div>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          ${!autoPlayIframe ? `<button id="captionPlayHereBtn" class="watch-inline-btn">▶️ Включить плеер здесь</button>` : ''}
-          <a href="${ytDirect}" target="_blank" rel="noopener" class="watch-ext-link">
-            ▶️ YouTube Shorts
-          </a>
+          ${!autoPlayIframe && canInlinePlay ? `<button id="captionPlayHereBtn" class="watch-inline-btn">▶️ Включить плеер здесь</button>` : ''}
+          ${ytDirect ? `<a href="${ytDirect}" target="_blank" rel="noopener" class="watch-ext-link">▶️ YouTube Shorts</a>` : ''}
           <a href="${ex.directUrl || trend.originalUrl}" target="_blank" rel="noopener" class="watch-ext-link">
-            ↗ Поиск в ${trend.platform.toUpperCase()}
+            ↗ ${isNativeVideo ? `Открыть в ${trend.platform.toUpperCase()}` : `Поиск в ${trend.platform.toUpperCase()}`}
           </a>
         </div>
       </div>
@@ -410,7 +431,7 @@ function openTrendModal(trend, autoPlayVideo = false) {
 
     const posterWrap = document.getElementById('realVideoPosterWrap');
     const playHereBtn = document.getElementById('captionPlayHereBtn');
-    if (posterWrap) {
+    if (posterWrap && posterWrap.dataset.playable === '1') {
       posterWrap.addEventListener('click', () => renderActiveVideoPlayer(idx, true));
     }
     if (playHereBtn) {
@@ -419,17 +440,19 @@ function openTrendModal(trend, autoPlayVideo = false) {
   }
 
   exWrap.innerHTML = examples.map((ex, i) => {
-    const ytId = ex.youtubeEmbedId || 'NFoZl3Rdq8A';
-    const thumbUrl = ex.thumbnailUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+    const ytId = ex.youtubeEmbedId || '';
+    const thumbUrl = ex.thumbnailUrl || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
+    const canInlinePlay = Boolean(ytId || ex.previewMp4);
     return `
       <div class="video-card-item ${i === 0 ? 'active-video' : ''}" data-idx="${i}">
         <div class="video-card-main">
+          ${thumbUrl ? `
           <img
             src="${thumbUrl}"
             alt="Кадр"
             class="video-card-thumb"
             onerror="this.style.display='none'"
-          />
+          />` : ''}
           <div class="video-card-info">
             <div class="video-card-title">🎬 Видео #${i + 1}: ${escapeHtml(ex.title)}</div>
             <div class="video-card-meta">Автор: <strong>${escapeHtml(ex.author)}</strong> • <span class="text-green">👁 ${escapeHtml(ex.views)}</span> • ⏱ ${ex.duration || '0:15'}</div>
@@ -437,7 +460,7 @@ function openTrendModal(trend, autoPlayVideo = false) {
           </div>
         </div>
         <div class="video-card-actions">
-          <button class="watch-inline-btn" data-idx="${i}">▶️ Смотреть</button>
+          ${canInlinePlay ? `<button class="watch-inline-btn" data-idx="${i}">▶️ Смотреть</button>` : ''}
           <a href="${ex.directUrl || trend.originalUrl}" target="_blank" rel="noopener" class="watch-ext-link">↗ Оригинал</a>
         </div>
       </div>

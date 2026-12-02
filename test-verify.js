@@ -22,13 +22,13 @@ async function test(name, fn) {
 
 // Вспомогательный вызов обработчика HTTP-сервера напрямую (In-Memory Request/Response Mock),
 // чтобы тестировать весь серверный роутинг server.js даже в изолированном sandbox без открытия сокета
-function simulateHttpRequest(method, urlPath, bodyObj = null) {
+function simulateHttpRequest(method, urlPath, bodyObj = null, extraHeaders = {}) {
   return new Promise((resolve) => {
     const { EventEmitter } = require('events');
     const req = new EventEmitter();
     req.method = method;
     req.url = urlPath;
-    req.headers = { 'content-type': 'application/json' };
+    req.headers = { 'content-type': 'application/json', ...extraHeaders };
 
     const res = {
       statusCode: 200,
@@ -49,8 +49,9 @@ function simulateHttpRequest(method, urlPath, bodyObj = null) {
     server.emit('request', req, res);
 
     process.nextTick(() => {
-      if (bodyObj) {
-        req.emit('data', Buffer.from(JSON.stringify(bodyObj)));
+      if (bodyObj !== null && bodyObj !== undefined) {
+        const raw = typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj);
+        req.emit('data', Buffer.from(raw));
       }
       req.emit('end');
     });
@@ -339,6 +340,179 @@ async function runFullTestSuite() {
         const matchesAuto = text.includes('авто') || text.includes('запчаст') || text.includes('машин') || text.includes('детал') || text.includes('колод') || text.includes('фильтр') || text.includes('гараж') || text.includes('ремонт') || text.includes('sound') || text.includes('asmr') || text.includes('диск') || text.includes('шин') || text.includes('колес') || text.includes('поршн') || text.includes('двс') || text.includes('грм') || text.includes('мотор') || text.includes('car') || text.includes('tuning') || text.includes('parts') || text.includes('двигател') || text.includes('сервис') || text.includes('стук') || text.includes('kia') || text.includes('interior') || text.includes('wrap') || text.includes('alcantara') || text.includes('bmw') || text.includes('build') || text.includes('mod');
         assert.ok(matchesAuto, `Видео "${ex.title}" в тренде "${t.title}" должно соответствовать автотематике`);
       }
+    }
+  });
+
+  // БЛОК 9: НАДЁЖНОСТЬ, КЭШИРОВАНИЕ LIVE API, ЗАЩИТА ОТ OOM И WEBHOOK (ЭТАП 1)
+  console.log('\n🛡️ БЛОК 9: Надёжность бэкенда, кэширование и оптимизация (Этап 1)');
+  const {
+    fetchLiveYouTubeShorts,
+    fetchLiveTikTokTrends,
+    clearLiveApiCache
+  } = require('./services/trendEngine');
+  const { clearTranslationCache } = require('./services/translator');
+  const { getWebhookSecret } = require('./server');
+
+  await test('Переводчик не делает сетевых вызовов для русских/украинских заголовков с эмодзи и кавычками', async () => {
+    const origFetch = global.fetch;
+    let fetchCalls = 0;
+    global.fetch = async () => {
+      fetchCalls++;
+      throw new Error('Network should NOT be called for Cyrillic + Emoji');
+    };
+    try {
+      const samples = [
+        '«Оригинал за 50 000₽ vs Аналог за 3 000₽» — ASMR-распаковка 🚀🔥🚗',
+        'Огляд найкращих запчастин (Zoom Bounce) 🇺🇦✨',
+        '🔥🔥🔥 123456 !!!'
+      ];
+      for (const s of samples) {
+        const res = await translateIfForeign(s);
+        assert.strictEqual(res.isForeign, false);
+        assert.strictEqual(res.translatedText, s);
+      }
+      assert.strictEqual(fetchCalls, 0, `Ожидалось 0 сетевых вызовов, выполнено: ${fetchCalls}`);
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  await test('Переводчик НЕ отравляет кэш при сетевой ошибке и успешно переводит при повторе', async () => {
+    clearTranslationCache();
+    const origFetch = global.fetch;
+    const text = 'Un truco genial para reparar frenos en cinco minutos';
+    try {
+      // 1-й вызов: имитируем сбой сети
+      global.fetch = async () => { throw new Error('Simulated 429 / Timeout'); };
+      const failedRes = await translateIfForeign(text);
+      assert.strictEqual(failedRes.detectedLang, 'unknown');
+      assert.strictEqual(failedRes.isForeign, false);
+
+      // 2-й вызов: сеть восстановилась — кэш НЕ должен вернуть старую ошибку
+      global.fetch = async () => ({
+        ok: true,
+        json: async () => [[['Отличный трюк для ремонта тормозов за пять минут', text]], null, 'es']
+      });
+      const recoveredRes = await translateIfForeign(text);
+      assert.strictEqual(recoveredRes.isForeign, true);
+      assert.strictEqual(recoveredRes.detectedLang, 'es');
+      assert.ok(recoveredRes.translatedText.includes('тормозов'));
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  await test('Live YouTube API использует TTL-кэш и не сжигает квоту на повторных запросах', async () => {
+    clearLiveApiCache();
+    const origFetch = global.fetch;
+    let calls = 0;
+    global.fetch = async (url) => {
+      calls++;
+      if (url.includes('/youtube/v3/search')) {
+        return { ok: true, json: async () => ({ items: [{ id: { videoId: 'AbCdEfGhIjK' } }] }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          items: [{
+            id: 'AbCdEfGhIjK',
+            snippet: { title: 'Test Viral Short', channelTitle: 'TestChannel', description: 'Описание тестового ролика для проверки кэша', publishedAt: new Date().toISOString() },
+            statistics: { viewCount: '500000', likeCount: '45000' }
+          }]
+        })
+      };
+    };
+    try {
+      const first = await fetchLiveYouTubeShorts({ query: 'кэш тест', apiKey: 'FAKE_KEY' });
+      assert.strictEqual(first.length, 1);
+      assert.strictEqual(calls, 2);
+      assert.ok(first[0].topExamples[0].whatIsShown && first[0].topExamples[0].whatIsShown.length >= 10);
+
+      // Повторный вызов должен прийти из кэша (0 новых HTTP-запросов)
+      const second = await fetchLiveYouTubeShorts({ query: 'кэш тест', apiKey: 'FAKE_KEY' });
+      assert.strictEqual(second.length, 1);
+      assert.strictEqual(calls, 2, 'Повторный вызов не должен делать новые HTTP-запросы к YouTube API');
+    } finally {
+      global.fetch = origFetch;
+      clearLiveApiCache();
+    }
+  });
+
+  await test('Live TikTok API сохраняет нативный previewMp4 и не подменяет видео случайным YouTube-роликом', async () => {
+    clearLiveApiCache();
+    const origFetch = global.fetch;
+    global.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        data: [{
+          item: {
+            id: '739000111222',
+            desc: 'Real viral TikTok dance trend #tiktok',
+            createTime: Math.floor(Date.now() / 1000) - 86400,
+            author: { uniqueId: 'real_tt_creator' },
+            stats: { playCount: 920000, diggCount: 84000 },
+            music: { title: 'Phonk Hit', authorName: 'DJ Test' },
+            video: {
+              duration: 14,
+              cover: 'https://p16-sign.tiktokcdn.com/cover.jpg',
+              playAddr: 'https://v16.tiktokcdn.com/video.mp4'
+            }
+          }
+        }]
+      })
+    });
+    try {
+      const items = await fetchLiveTikTokTrends({ query: 'танцы', rapidApiKey: 'FAKE_RAPID' });
+      assert.strictEqual(items.length, 1);
+      const ex = items[0].topExamples[0];
+      assert.strictEqual(ex.isNativeVideo, true);
+      assert.strictEqual(ex.youtubeEmbedId, null, 'Live TikTok не должен подменять видео на YouTube embed');
+      assert.strictEqual(ex.previewMp4, 'https://v16.tiktokcdn.com/video.mp4');
+      assert.strictEqual(ex.thumbnailUrl, 'https://p16-sign.tiktokcdn.com/cover.jpg');
+      assert.ok(ex.directUrl.includes('tiktok.com/@real_tt_creator/video/739000111222'));
+    } finally {
+      global.fetch = origFetch;
+      clearLiveApiCache();
+    }
+  });
+
+  await test('Сервер отклоняет POST-запросы больше 64KB с HTTP 413 (защита от OOM/DoS)', async () => {
+    const oversizedPayload = JSON.stringify({ userNiche: 'X'.repeat(80 * 1024) });
+    const res1 = await simulateHttpRequest('POST', '/api/generate-idea', oversizedPayload);
+    assert.strictEqual(res1.statusCode, 413, `Ожидался HTTP 413 для /api/generate-idea, получен ${res1.statusCode}`);
+    assert.strictEqual(res1.json.ok, false);
+
+    const res2 = await simulateHttpRequest('POST', '/api/plan', oversizedPayload);
+    assert.strictEqual(res2.statusCode, 413, `Ожидался HTTP 413 для /api/plan, получен ${res2.statusCode}`);
+  });
+
+  await test('GET /api/health и защита секретом POST /api/telegram/webhook работают корректно', async () => {
+    const health = await simulateHttpRequest('GET', '/api/health');
+    assert.strictEqual(health.statusCode, 200);
+    assert.strictEqual(health.json.ok, true);
+    assert.ok(health.json.translator && typeof health.json.translator.cacheSize === 'number');
+    assert.ok(health.json.liveApiCache && typeof health.json.liveApiCache.ttlMs === 'number');
+
+    const prevToken = process.env.TELEGRAM_BOT_TOKEN;
+    const prevSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+    process.env.TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '123456:TEST_BOT_TOKEN';
+    process.env.TELEGRAM_WEBHOOK_SECRET = 'test_webhook_secret_token_999';
+    try {
+      const badWh = await simulateHttpRequest('POST', '/api/telegram/webhook', { update_id: 999 }, {
+        'x-telegram-bot-api-secret-token': 'wrong-secret'
+      });
+      assert.strictEqual(badWh.statusCode, 401, 'Неверный секрет webhook должен отклоняться с 401');
+
+      const validSecret = getWebhookSecret(process.env.TELEGRAM_BOT_TOKEN);
+      const okWh = await simulateHttpRequest('POST', '/api/telegram/webhook', { update_id: 1000 }, {
+        'x-telegram-bot-api-secret-token': validSecret
+      });
+      assert.strictEqual(okWh.statusCode, 200, 'Валидный секрет webhook должен приниматься с 200');
+    } finally {
+      if (prevToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = prevToken;
+      if (prevSecret === undefined) delete process.env.TELEGRAM_WEBHOOK_SECRET;
+      else process.env.TELEGRAM_WEBHOOK_SECRET = prevSecret;
     }
   });
 

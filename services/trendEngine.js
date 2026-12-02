@@ -981,156 +981,265 @@ async function synthesizeNicheTrends(query) {
   }));
 }
 
+// =========================================================================
+// TTL-КЭШ ДЛЯ ЖИВЫХ API (YouTube Data API v3 и TikTok RapidAPI)
+// Защищает дневную квоту YouTube (100 units/search) и исключает повторные запросы
+// =========================================================================
+const LIVE_API_CACHE_TTL_MS = 30 * 60 * 1000; // 30 минут
+const MAX_LIVE_CACHE_ENTRIES = 100;
+const liveApiCache = new Map();
+const liveApiInFlight = new Map();
+
+function getCachedLiveResult(cacheKey) {
+  const entry = liveApiCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    liveApiCache.delete(cacheKey);
+    return null;
+  }
+  return entry.data;
+}
+
+function setCachedLiveResult(cacheKey, data) {
+  if (!Array.isArray(data) || data.length === 0) return; // не кэшируем пустые/ошибочные ответы
+  if (liveApiCache.size >= MAX_LIVE_CACHE_ENTRIES) {
+    const oldestKey = liveApiCache.keys().next().value;
+    if (oldestKey !== undefined) liveApiCache.delete(oldestKey);
+  }
+  liveApiCache.set(cacheKey, {
+    data,
+    expiresAt: Date.now() + LIVE_API_CACHE_TTL_MS
+  });
+}
+
+function clearLiveApiCache() {
+  liveApiCache.clear();
+}
+
+function getLiveApiCacheStats() {
+  return {
+    entries: liveApiCache.size,
+    inFlight: liveApiInFlight.size,
+    ttlMs: LIVE_API_CACHE_TTL_MS
+  };
+}
+
 // [Вариант 1] Реальный поиск через YouTube Data API v3 (если пользователь указал YOUTUBE_API_KEY)
 async function fetchLiveYouTubeShorts({ query, dateFrom, apiKey }) {
   if (!apiKey) return [];
-  try {
-    const searchQuery = encodeURIComponent(`${query || 'тренды'} #shorts`);
-    const validDate = dateFrom && !isNaN(Date.parse(dateFrom)) ? new Date(dateFrom).toISOString() : new Date(Date.now() - 30 * 86400000).toISOString();
-    const publishedAfter = validDate;
-    const searchUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoDuration=short&videoEmbeddable=true&order=viewCount&maxResults=6&q=${searchQuery}&publishedAfter=${publishedAfter}&key=${apiKey}`;
+  const normQuery = (query || 'тренды').trim().toLowerCase();
+  const normDate = dateFrom && !isNaN(Date.parse(dateFrom)) ? new Date(dateFrom).toISOString().split('T')[0] : 'last30d';
+  const cacheKey = `yt:${normQuery}:${normDate}`;
 
-    const res = await fetch(searchUrl, { signal: AbortSignal.timeout(3500) });
-    if (!res.ok) return [];
-    const data = await res.json();
-    if (!data.items || data.items.length === 0) return [];
+  const cached = getCachedLiveResult(cacheKey);
+  if (cached) return cached;
+  if (liveApiInFlight.has(cacheKey)) return liveApiInFlight.get(cacheKey);
 
-    const videoIds = data.items.map(item => item.id.videoId).filter(Boolean).join(',');
-    const statsUrl = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet&id=${videoIds}&key=${apiKey}`;
-    const statsRes = await fetch(statsUrl, { signal: AbortSignal.timeout(3500) });
-    const statsData = statsRes.ok ? await statsRes.json() : { items: [] };
-    const allLiveItems = statsData.items || [];
+  const task = (async () => {
+    try {
+      const searchQuery = encodeURIComponent(`${query || 'тренды'} #shorts`);
+      const validDate = dateFrom && !isNaN(Date.parse(dateFrom)) ? new Date(dateFrom).toISOString() : new Date(Date.now() - 30 * 86400000).toISOString();
+      const publishedAfter = validDate;
+      const searchUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoDuration=short&videoEmbeddable=true&order=viewCount&maxResults=6&q=${searchQuery}&publishedAfter=${publishedAfter}&key=${apiKey}`;
 
-    return allLiveItems.map((v, idx) => {
-      const views = parseInt(v.statistics?.viewCount || '150000', 10);
-      const likes = parseInt(v.statistics?.likeCount || '12000', 10);
-      const publishedDate = (v.snippet?.publishedAt || new Date().toISOString()).split('T')[0];
-      const daysActive = Math.max(1, Math.round((Date.now() - new Date(publishedDate).getTime()) / 86400000));
-      const dailyGrowth = Math.round(views / daysActive);
-      const er = views > 0 ? ((likes / views) * 100).toFixed(1) + '%' : '9.5%';
+      const res = await fetch(searchUrl, { signal: AbortSignal.timeout(3500) });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!data.items || data.items.length === 0) return [];
 
-      // Собираем 3 реальных видео-примера из найденных по этой теме живых роликов YouTube Shorts
-      const relatedVideos = [0, 1, 2].map(offset => {
-        const rv = allLiveItems[(idx + offset) % allLiveItems.length] || v;
-        const rViews = parseInt(rv.statistics?.viewCount || '120000', 10);
-        const rLikes = parseInt(rv.statistics?.likeCount || '9500', 10);
+      const videoIds = data.items.map(item => item.id.videoId).filter(Boolean).join(',');
+      const statsUrl = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet&id=${videoIds}&key=${apiKey}`;
+      const statsRes = await fetch(statsUrl, { signal: AbortSignal.timeout(3500) });
+      const statsData = statsRes.ok ? await statsRes.json() : { items: [] };
+      const allLiveItems = statsData.items || [];
+
+      const mapped = allLiveItems.map((v, idx) => {
+        const views = parseInt(v.statistics?.viewCount || '150000', 10);
+        const likes = parseInt(v.statistics?.likeCount || '12000', 10);
+        const publishedDate = (v.snippet?.publishedAt || new Date().toISOString()).split('T')[0];
+        const daysActive = Math.max(1, Math.round((Date.now() - new Date(publishedDate).getTime()) / 86400000));
+        const dailyGrowth = Math.round(views / daysActive);
+        const er = views > 0 ? ((likes / views) * 100).toFixed(1) + '%' : '9.5%';
+
+        // Собираем 3 реальных видео-примера из найденных по этой теме живых роликов YouTube Shorts
+        const relatedVideos = [0, 1, 2].map(offset => {
+          const rv = allLiveItems[(idx + offset) % allLiveItems.length] || v;
+          const rViews = parseInt(rv.statistics?.viewCount || '120000', 10);
+          const rLikes = parseInt(rv.statistics?.likeCount || '9500', 10);
+          const rvTitle = rv.snippet?.title || 'Оригинальный YouTube Shorts';
+          const rawSnippet = (rv.snippet?.description || '').replace(/https?:\/\/\S+/g, '').trim();
+          const rvWhat = rawSnippet.length >= 12
+            ? rawSnippet.slice(0, 160)
+            : `Реальный YouTube Shorts автора ${rv.snippet?.channelTitle || '@YouTubeCreator'}: «${rvTitle}».`;
+          return {
+            id: `yt_emb_${rv.id}_${offset}`,
+            author: rv.snippet?.channelTitle || '@YouTubeCreator',
+            views: `${(rViews / 1000).toFixed(1)}K`,
+            likes: `${(rLikes / 1000).toFixed(1)}K`,
+            title: rvTitle,
+            whatIsShown: rvWhat,
+            duration: '0:15',
+            youtubeEmbedId: rv.id,
+            thumbnailUrl: `https://i.ytimg.com/vi/${rv.id}/hqdefault.jpg`,
+            youtubeDirectUrl: `https://www.youtube.com/shorts/${rv.id}`,
+            directUrl: `https://www.youtube.com/shorts/${rv.id}`
+          };
+        });
+
         return {
-          id: `yt_emb_${rv.id}_${offset}`,
-          author: rv.snippet?.channelTitle || '@YouTubeCreator',
-          views: `${(rViews / 1000).toFixed(1)}K`,
-          likes: `${(rLikes / 1000).toFixed(1)}K`,
-          title: rv.snippet?.title || 'Оригинальный YouTube Shorts',
-          duration: '0:15',
-          youtubeEmbedId: rv.id,
-          thumbnailUrl: `https://i.ytimg.com/vi/${rv.id}/hqdefault.jpg`,
-          youtubeDirectUrl: `https://www.youtube.com/shorts/${rv.id}`,
-          directUrl: `https://www.youtube.com/shorts/${rv.id}`
+          id: `yt_live_${v.id}`,
+          title: v.snippet?.title || 'Вирусный YouTube Shorts',
+          platform: 'youtube',
+          type: '🔴 LIVE YouTube Shorts',
+          category: query ? `Живой поиск: ${query}` : 'YouTube Тренды',
+          keywords: [query ? query.toLowerCase() : 'тренд'],
+          soundName: `Оригинальный звук — ${v.snippet?.channelTitle || 'YouTube Creator'}`,
+          dropSecond: '0:03',
+          startedAt: publishedDate,
+          daysActive,
+          stage: daysActive <= 3 ? 'Взлетает 🚀' : 'На пике 🔥',
+          totalViews: views,
+          dailyGrowth,
+          growthPercent: `+${Math.min(500, Math.round((dailyGrowth / Math.max(1, views)) * 300 + 120))}%`,
+          videosCount: Math.max(100, Math.round(views / 450)),
+          viralScore: Math.min(99, Math.max(84, Math.round(Math.log10(Math.max(10, views)) * 14))),
+          engagementRate: er,
+          description: v.snippet?.description ? v.snippet.description.slice(0, 220) + '...' : 'Реальное вирусное видео из YouTube Shorts API.',
+          howToFilm: 'Нажмите Play в видеоплеере ниже, посмотрите оригинальное видео и повторите структуру хука первых 3 секунд в своём ролике.',
+          hashtags: ['#shorts', '#youtube', query ? `#${query.replace(/\s+/g, '')}` : '#тренды'],
+          originalUrl: `https://www.youtube.com/shorts/${v.id}`,
+          topExamples: relatedVideos,
+          history: generateGrowthHistory(daysActive, views, 'exponential'),
+          isLiveApi: true
         };
       });
 
-      return {
-        id: `yt_live_${v.id}`,
-        title: v.snippet?.title || 'Вирусный YouTube Shorts',
-        platform: 'youtube',
-        type: '🔴 LIVE YouTube Shorts',
-        category: query ? `Живой поиск: ${query}` : 'YouTube Тренды',
-        keywords: [query ? query.toLowerCase() : 'тренд'],
-        soundName: `Оригинальный звук — ${v.snippet?.channelTitle || 'YouTube Creator'}`,
-        dropSecond: '0:03',
-        startedAt: publishedDate,
-        daysActive,
-        stage: daysActive <= 3 ? 'Взлетает 🚀' : 'На пике 🔥',
-        totalViews: views,
-        dailyGrowth,
-        growthPercent: `+${Math.min(500, Math.round((dailyGrowth / Math.max(1, views)) * 300 + 120))}%`,
-        videosCount: Math.max(100, Math.round(views / 450)),
-        viralScore: Math.min(99, Math.max(84, Math.round(Math.log10(Math.max(10, views)) * 14))),
-        engagementRate: er,
-        description: v.snippet?.description ? v.snippet.description.slice(0, 220) + '...' : 'Реальное вирусное видео из YouTube Shorts API.',
-        howToFilm: 'Нажмите Play в видеоплеере ниже, посмотрите оригинальное видео и повторите структуру хука первых 3 секунд в своём ролике.',
-        hashtags: ['#shorts', '#youtube', query ? `#${query.replace(/\s+/g, '')}` : '#тренды'],
-        originalUrl: `https://www.youtube.com/shorts/${v.id}`,
-        topExamples: relatedVideos,
-        history: generateGrowthHistory(daysActive, views, 'exponential'),
-        isLiveApi: true
-      };
-    });
-  } catch (err) {
-    console.error('YouTube Live API Error:', err.message);
-    return [];
+      setCachedLiveResult(cacheKey, mapped);
+      return mapped;
+    } catch (err) {
+      console.error('YouTube Live API Error:', err.message);
+      return [];
+    }
+  })();
+
+  liveApiInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    liveApiInFlight.delete(cacheKey);
   }
 }
 
 // [Вариант 2] Реальный поиск TikTok через RapidAPI (tiktok-api23.p.rapidapi.com)
 async function fetchLiveTikTokTrends({ query, rapidApiKey }) {
   if (!rapidApiKey) return [];
+  const normQuery = (query || 'тренды').trim().toLowerCase();
+  const cacheKey = `tt:${normQuery}`;
+
+  const cached = getCachedLiveResult(cacheKey);
+  if (cached) return cached;
+  if (liveApiInFlight.has(cacheKey)) return liveApiInFlight.get(cacheKey);
+
+  const task = (async () => {
+    try {
+      const keyword = encodeURIComponent(query || 'тренды');
+      const url = `https://tiktok-api23.p.rapidapi.com/api/search/general?keyword=${keyword}&count=4&cursor=0`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'x-rapidapi-key': rapidApiKey,
+          'x-rapidapi-host': 'tiktok-api23.p.rapidapi.com'
+        },
+        signal: AbortSignal.timeout(3500)
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const rawItems = (data.data || []).map(entry => entry.item || entry).filter(it => it && (it.id || it.desc));
+      if (!rawItems.length) return [];
+
+      const topRaw = rawItems.slice(0, 4);
+
+      const mapped = topRaw.map((it, idx) => {
+        const views = Number(it.stats?.playCount || it.stats?.diggCount * 12 || 480000);
+        const likes = Number(it.stats?.diggCount || 35000);
+        const createdTs = it.createTime ? it.createTime * 1000 : Date.now() - 3 * 86400000;
+        const startedAt = new Date(createdTs).toISOString().split('T')[0];
+        const daysActive = Math.max(1, Math.min(30, Math.round((Date.now() - createdTs) / 86400000)));
+        const dailyGrowth = Math.round(views / daysActive);
+        const videoUrl = it.author?.uniqueId && it.id
+          ? `https://www.tiktok.com/@${it.author.uniqueId}/video/${it.id}`
+          : `https://www.tiktok.com/search/video?q=${keyword}`;
+
+        // Формируем нативные TikTok примеры из реально найденных роликов БЕЗ подмены на случайные YouTube-ролики
+        const nativeExamples = [0, 1, 2].slice(0, topRaw.length).map(offset => {
+          const item = topRaw[(idx + offset) % topRaw.length];
+          const eViews = Number(item.stats?.playCount || item.stats?.diggCount * 12 || 480000);
+          const eLikes = Number(item.stats?.diggCount || 35000);
+          const eAuthor = item.author?.uniqueId ? `@${item.author.uniqueId}` : '@tiktok_creator';
+          const eTitle = (item.desc || `Оригинальное видео TikTok по теме «${query || 'тренды'}»`).slice(0, 100);
+          const eUrl = item.author?.uniqueId && item.id
+            ? `https://www.tiktok.com/@${item.author.uniqueId}/video/${item.id}`
+            : `https://www.tiktok.com/search/video?q=${encodeURIComponent(eTitle)}`;
+          const coverUrl = item.video?.cover || item.video?.originCover || item.video?.dynamicCover || '';
+          const mp4Url = item.video?.playAddr || item.video?.downloadAddr || null;
+
+          return {
+            id: `tt_vid_${item.id || idx}_${offset}`,
+            author: eAuthor,
+            views: `${(eViews / 1000).toFixed(1)}K`,
+            likes: `${(eLikes / 1000).toFixed(1)}K`,
+            title: eTitle,
+            whatIsShown: `Оригинальный TikTok-ролик автора ${eAuthor}: «${eTitle}».`,
+            duration: item.video?.duration ? `0:${String(Math.min(59, item.video.duration)).padStart(2, '0')}` : '0:15',
+            youtubeEmbedId: null,
+            previewMp4: mp4Url,
+            thumbnailUrl: coverUrl,
+            directUrl: eUrl,
+            isNativeVideo: true
+          };
+        });
+
+        return {
+          id: `tt_live_${it.id || Date.now()}`,
+          title: (it.desc || `Вирусный TikTok тренд: ${query || 'Топ'}`).slice(0, 120),
+          platform: 'tiktok',
+          type: '🟢 LIVE TikTok API',
+          category: query ? `Живой TikTok: ${query}` : 'TikTok Тренды',
+          keywords: [query ? query.toLowerCase() : 'тренд'],
+          soundName: it.music?.title ? `${it.music.title} — ${it.music.authorName || ''}` : 'Оригинальный звук TikTok',
+          dropSecond: '0:03',
+          startedAt,
+          daysActive,
+          stage: daysActive <= 3 ? 'Взлетает 🚀' : 'На пике 🔥',
+          totalViews: views,
+          dailyGrowth,
+          growthPercent: `+${Math.min(550, Math.round((dailyGrowth / Math.max(1, views)) * 320 + 130))}%`,
+          videosCount: Math.max(150, Math.round(views / 380)),
+          viralScore: Math.min(99, Math.max(85, Math.round(Math.log10(Math.max(10, views)) * 14))),
+          engagementRate: views > 0 ? ((likes / views) * 100).toFixed(1) + '%' : '12.4%',
+          description: it.desc || 'Реальное вирусное видео из TikTok RapidAPI.',
+          howToFilm: 'Откройте оригинальный ролик кнопкой ниже, сохраните звук в избранное TikTok и снимите свою версию с хуком на первых 3 секундах.',
+          hashtags: ['#tiktok', '#рек', query ? `#${query.replace(/\s+/g, '')}` : '#тренд'],
+          originalUrl: videoUrl,
+          topExamples: nativeExamples,
+          history: generateGrowthHistory(daysActive, views, 'exponential'),
+          isLiveApi: true
+        };
+      });
+
+      setCachedLiveResult(cacheKey, mapped);
+      return mapped;
+    } catch (err) {
+      console.error('TikTok RapidAPI Error:', err.message);
+      return [];
+    }
+  })();
+
+  liveApiInFlight.set(cacheKey, task);
   try {
-    const keyword = encodeURIComponent(query || 'тренды');
-    const url = `https://tiktok-api23.p.rapidapi.com/api/search/general?keyword=${keyword}&count=4&cursor=0`;
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'x-rapidapi-key': rapidApiKey,
-        'x-rapidapi-host': 'tiktok-api23.p.rapidapi.com'
-      },
-      signal: AbortSignal.timeout(3500)
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const rawItems = (data.data || []).map(entry => entry.item || entry).filter(it => it && (it.id || it.desc));
-    if (!rawItems.length) return [];
-
-    return rawItems.slice(0, 4).map(it => {
-      const views = Number(it.stats?.playCount || it.stats?.diggCount * 12 || 480000);
-      const likes = Number(it.stats?.diggCount || 35000);
-      const createdTs = it.createTime ? it.createTime * 1000 : Date.now() - 3 * 86400000;
-      const startedAt = new Date(createdTs).toISOString().split('T')[0];
-      const daysActive = Math.max(1, Math.min(30, Math.round((Date.now() - createdTs) / 86400000)));
-      const dailyGrowth = Math.round(views / daysActive);
-      const authorNick = it.author?.uniqueId ? `@${it.author.uniqueId}` : '@tiktok_creator';
-      const videoUrl = it.author?.uniqueId && it.id
-        ? `https://www.tiktok.com/@${it.author.uniqueId}/video/${it.id}`
-        : `https://www.tiktok.com/search/video?q=${keyword}`;
-
-      return {
-        id: `tt_live_${it.id || Date.now()}`,
-        title: (it.desc || `Вирусный TikTok тренд: ${query || 'Топ'}`).slice(0, 120),
-        platform: 'tiktok',
-        type: '🟢 LIVE TikTok API',
-        category: query ? `Живой TikTok: ${query}` : 'TikTok Тренды',
-        keywords: [query ? query.toLowerCase() : 'тренд'],
-        soundName: it.music?.title ? `${it.music.title} — ${it.music.authorName || ''}` : 'Оригинальный звук TikTok',
-        dropSecond: '0:03',
-        startedAt,
-        daysActive,
-        stage: daysActive <= 3 ? 'Взлетает 🚀' : 'На пике 🔥',
-        totalViews: views,
-        dailyGrowth,
-        growthPercent: `+${Math.min(550, Math.round((dailyGrowth / Math.max(1, views)) * 320 + 130))}%`,
-        videosCount: Math.max(150, Math.round(views / 380)),
-        viralScore: Math.min(99, Math.max(85, Math.round(Math.log10(Math.max(10, views)) * 14))),
-        engagementRate: views > 0 ? ((likes / views) * 100).toFixed(1) + '%' : '12.4%',
-        description: it.desc || 'Реальное вирусное видео из TikTok RapidAPI.',
-        howToFilm: 'Откройте оригинальный ролик кнопкой ниже, сохраните звук в избранное TikTok и снимите свою версию с хуком на первых 3 секундах.',
-        hashtags: ['#tiktok', '#рек', query ? `#${query.replace(/\s+/g, '')}` : '#тренд'],
-        originalUrl: videoUrl,
-        topExamples: buildVideoExamples('tiktok', query || 'trend', [
-          {
-            author: authorNick,
-            views: `${(views / 1000).toFixed(1)}K`,
-            likes: `${(likes / 1000).toFixed(1)}K`,
-            title: (it.desc || 'Оригинальное видео TikTok').slice(0, 80),
-            previewMp4: it.video?.playAddr || it.video?.downloadAddr || null,
-            directUrl: videoUrl
-          }
-        ]),
-        history: generateGrowthHistory(daysActive, views, 'exponential'),
-        isLiveApi: true
-      };
-    });
-  } catch (err) {
-    console.error('TikTok RapidAPI Error:', err.message);
-    return [];
+    return await task;
+  } finally {
+    liveApiInFlight.delete(cacheKey);
   }
 }
 
@@ -1437,5 +1546,9 @@ async function generateMoreLessPopularTrends({ page = 2, platform = 'all', query
 module.exports = {
   searchTrends,
   getCuratedTrends,
-  generateMoreLessPopularTrends
+  generateMoreLessPopularTrends,
+  fetchLiveYouTubeShorts,
+  fetchLiveTikTokTrends,
+  clearLiveApiCache,
+  getLiveApiCacheStats
 };

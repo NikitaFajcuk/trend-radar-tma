@@ -37,13 +37,15 @@ async function test(name, fn) {
 // Проверка доступности превью на YouTube CDN
 function checkThumbnailUrlLive(url) {
   return new Promise((resolve, reject) => {
-    https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+      res.resume(); // освобождаем сокет, чтобы процесс не зависал на keep-alive
       if (res.statusCode === 200) {
         resolve(true);
       } else {
         reject(new Error(`CDN вернул статус ${res.statusCode} для ${url}`));
       }
-    }).on('error', (err) => reject(err));
+    });
+    req.on('error', (err) => reject(err));
   });
 }
 

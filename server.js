@@ -1,8 +1,14 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { URL } = require('url');
-const { searchTrends, generateMoreLessPopularTrends } = require('./services/trendEngine');
+const {
+  searchTrends,
+  generateMoreLessPopularTrends,
+  getLiveApiCacheStats
+} = require('./services/trendEngine');
+const { getTranslatorStats } = require('./services/translator');
 const { generateAdaptedIdeas } = require('./services/ideaGenerator');
 
 // Чтение .env файла без внешних библиотек
@@ -48,33 +54,97 @@ function sendJson(res, statusCode, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function parseBody(req) {
-  return new Promise((resolve) => {
-    let raw = '';
-    req.on('data', chunk => { raw += chunk; });
+const MAX_BODY_BYTES = 64 * 1024; // 64 KB лимит тела запроса (защита от OOM/DoS)
+
+function parseBody(req, maxBytes = MAX_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    req.on('data', chunk => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        settled = true;
+        if (typeof req.pause === 'function') req.pause();
+        const err = new Error(`Payload too large (max ${Math.round(maxBytes / 1024)}KB)`);
+        err.code = 'PAYLOAD_TOO_LARGE';
+        err.statusCode = 413;
+        return reject(err);
+      }
+      chunks.push(buf);
+    });
+
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString('utf-8');
       try {
         resolve(raw ? JSON.parse(raw) : {});
       } catch (_) {
         resolve({});
       }
     });
+
+    req.on('error', err => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
 // ==========================================
-// ВСТРОЕННЫЙ TELEGRAM BOT ENGINE (Long Polling через Telegram Bot API)
+// ВСТРОЕННЫЙ TELEGRAM BOT ENGINE (Webhook в продакшене + безопасный Polling локально)
 // ==========================================
 let botPollingTimer = null;
+let pollingEpoch = 0;
+let isPollingInFlight = false;
+let botMode = 'inactive'; // 'webhook' | 'polling' | 'inactive'
 let currentBotToken = '';
+let currentWebappUrl = '';
 let lastUpdateId = 0;
+
+// Дедупликация обработанных update_id (защита от дубликатов при ретраях Telegram)
+const MAX_PROCESSED_UPDATES = 500;
+const processedUpdateIds = new Set();
+
+function markUpdateProcessed(updateId) {
+  if (typeof updateId !== 'number') return true;
+  if (processedUpdateIds.has(updateId)) return false;
+  if (processedUpdateIds.size >= MAX_PROCESSED_UPDATES) {
+    const oldest = processedUpdateIds.values().next().value;
+    if (oldest !== undefined) processedUpdateIds.delete(oldest);
+  }
+  processedUpdateIds.add(updateId);
+  return true;
+}
+
+function getWebhookSecret(token) {
+  if (process.env.TELEGRAM_WEBHOOK_SECRET) {
+    return process.env.TELEGRAM_WEBHOOK_SECRET.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  }
+  if (!token) return '';
+  return crypto.createHash('sha256').update(`trendradar_wh_${token}`).digest('hex').slice(0, 48);
+}
+
+function isValidWebhookSecret(provided, expected) {
+  if (!expected || typeof provided !== 'string') return false;
+  const a = Buffer.from(provided, 'utf-8');
+  const b = Buffer.from(expected, 'utf-8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 async function tgApiCall(token, method, body) {
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000)
     });
     return await res.json();
   } catch (err) {
@@ -83,6 +153,8 @@ async function tgApiCall(token, method, body) {
 }
 
 async function handleTelegramUpdate(token, webappUrl, update) {
+  if (!update || !markUpdateProcessed(update.update_id)) return;
+
   if (update.message && update.message.text) {
     const chatId = update.message.chat.id;
     const text = update.message.text.trim();
@@ -135,8 +207,14 @@ async function handleTelegramUpdate(token, webappUrl, update) {
     });
   } else if (update.callback_query) {
     const cb = update.callback_query;
-    const chatId = cb.message.chat.id;
+    const chatId = cb.message?.chat?.id;
     const data = cb.data || '';
+
+    // Мгновенно убираем спиннер загрузки с inline-кнопки Telegram
+    if (cb.id) {
+      tgApiCall(token, 'answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+    }
+    if (!chatId) return;
 
     if (data.startsWith('niche_')) {
       const query = data.replace('niche_', '');
@@ -172,35 +250,87 @@ async function handleTelegramUpdate(token, webappUrl, update) {
   }
 }
 
-function startTelegramBotPolling(token, webappUrl) {
-  if (!token) return;
-  if (botPollingTimer) clearInterval(botPollingTimer);
+function stopTelegramBotPolling() {
+  pollingEpoch++;
+  if (botPollingTimer) {
+    clearTimeout(botPollingTimer);
+    botPollingTimer = null;
+  }
+  isPollingInFlight = false;
+}
+
+function startSequentialPolling(token, webappUrl) {
+  stopTelegramBotPolling();
+  const epoch = pollingEpoch;
   currentBotToken = token;
+  currentWebappUrl = webappUrl || '';
+  botMode = 'polling';
+
+  const pollOnce = async () => {
+    if (epoch !== pollingEpoch || isPollingInFlight) return;
+    isPollingInFlight = true;
+    try {
+      const res = await tgApiCall(currentBotToken, 'getUpdates', {
+        offset: lastUpdateId + 1,
+        timeout: 1
+      });
+      if (res && res.ok && Array.isArray(res.result)) {
+        for (const upd of res.result) {
+          lastUpdateId = Math.max(lastUpdateId, upd.update_id);
+          await handleTelegramUpdate(currentBotToken, currentWebappUrl, upd);
+        }
+      }
+    } finally {
+      isPollingInFlight = false;
+      if (epoch === pollingEpoch) {
+        botPollingTimer = setTimeout(pollOnce, 2500);
+      }
+    }
+  };
+
+  botPollingTimer = setTimeout(pollOnce, 500);
+  console.log('🤖 Telegram Bot Sequential Long-Polling активирован (без гонок)!');
+}
+
+async function startTelegramBotPolling(token, webappUrl) {
+  if (!token) return;
+  stopTelegramBotPolling();
+  currentBotToken = token;
+  currentWebappUrl = webappUrl || '';
+
+  const isHttps = Boolean(webappUrl && webappUrl.startsWith('https://'));
 
   // Автоматически устанавливаем кнопку запуска Mini App (Menu Button) в Telegram-боте
-  if (webappUrl && webappUrl.startsWith('https://')) {
+  if (isHttps) {
     tgApiCall(token, 'setChatMenuButton', {
       menu_button: {
         type: 'web_app',
         text: '🚀 Открыть TrendRadar',
         web_app: { url: webappUrl }
       }
+    }).catch(() => {});
+
+    // В продакшене (HTTPS) регистрируем Webhook вместо Polling (исключает 409 Conflict при деплое)
+    const baseUrl = webappUrl.replace(/\/+$/, '');
+    const webhookUrl = `${baseUrl}/api/telegram/webhook`;
+    const secretToken = getWebhookSecret(token);
+    const whRes = await tgApiCall(token, 'setWebhook', {
+      url: webhookUrl,
+      secret_token: secretToken,
+      allowed_updates: ['message', 'callback_query']
     });
+    if (whRes && whRes.ok) {
+      botMode = 'webhook';
+      console.log(`🤖 Telegram Bot Webhook активирован: ${webhookUrl}`);
+      return;
+    }
+    console.warn('⚠️ Не удалось установить Webhook, переключаюсь на Sequential Polling:', whRes?.description || whRes?.error);
+  } else {
+    // Локальный режим: сбрасываем webhook и запускаем безопасный последовательный polling
+    await tgApiCall(token, 'deleteWebhook', { drop_pending_updates: false }).catch(() => {});
   }
 
-  botPollingTimer = setInterval(async () => {
-    const res = await tgApiCall(currentBotToken, 'getUpdates', {
-      offset: lastUpdateId + 1,
-      timeout: 1
-    });
-    if (res && res.ok && Array.isArray(res.result)) {
-      for (const upd of res.result) {
-        lastUpdateId = upd.update_id;
-        await handleTelegramUpdate(currentBotToken, webappUrl, upd);
-      }
-    }
-  }, 2500);
-  console.log('🤖 Telegram Bot Long-Polling активирован!');
+  startSequentialPolling(token, webappUrl);
 }
 
 // ==========================================
@@ -216,14 +346,48 @@ const MIME_TYPES = {
 };
 
 const server = http.createServer(async (req, res) => {
-  if (req.method === 'OPTIONS') {
-    return sendJson(res, 200, { ok: true });
-  }
+  try {
+    if (req.method === 'OPTIONS') {
+      return sendJson(res, 200, { ok: true });
+    }
 
-  const parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
-  const pathname = parsedUrl.pathname;
+    const parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
+    const pathname = parsedUrl.pathname;
 
-  // 1. GET /api/trends
+    // 0. GET /api/health — Статус сервиса, кэша Live API и переводчика
+    if (req.method === 'GET' && pathname === '/api/health') {
+      return sendJson(res, 200, {
+        ok: true,
+        uptimeSec: Math.round(process.uptime()),
+        botMode,
+        translator: getTranslatorStats(),
+        liveApiCache: getLiveApiCacheStats()
+      });
+    }
+
+    // 0b. POST /api/telegram/webhook — Приём апдейтов Telegram без гонок Long Polling
+    if (req.method === 'POST' && pathname === '/api/telegram/webhook') {
+      const store = readStore();
+      const token = currentBotToken || store.apiConfig?.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '';
+      const webappUrl = currentWebappUrl || store.apiConfig?.webappUrl || process.env.WEBAPP_URL || '';
+      if (!token) {
+        return sendJson(res, 503, { ok: false, error: 'Telegram bot token is not configured' });
+      }
+      const expectedSecret = getWebhookSecret(token);
+      const providedSecret = req.headers['x-telegram-bot-api-secret-token'];
+      if (!isValidWebhookSecret(providedSecret, expectedSecret)) {
+        return sendJson(res, 401, { ok: false, error: 'Invalid webhook secret token' });
+      }
+      const update = await parseBody(req);
+      // Отвечаем Telegram мгновенно (200 OK), чтобы избежать таймаутов и ретраев
+      sendJson(res, 200, { ok: true });
+      handleTelegramUpdate(token, webappUrl, update).catch((err) => {
+        console.error('Telegram Webhook Error:', err.message);
+      });
+      return;
+    }
+
+    // 1. GET /api/trends
   if (req.method === 'GET' && pathname === '/api/trends') {
     try {
       const store = readStore();
@@ -287,7 +451,7 @@ const server = http.createServer(async (req, res) => {
       const result = generateAdaptedIdeas(body);
       return sendJson(res, 200, { ok: true, result });
     } catch (err) {
-      return sendJson(res, 400, { ok: false, error: err.message });
+      return sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
     }
   }
 
@@ -450,6 +614,12 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
     res.end(content);
   });
+  } catch (err) {
+    if (err && err.statusCode === 413) {
+      return sendJson(res, 413, { ok: false, error: err.message });
+    }
+    return sendJson(res, 500, { ok: false, error: err ? err.message : 'Internal server error' });
+  }
 });
 
 if (require.main === module) {
@@ -464,4 +634,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server };
+module.exports = { server, getWebhookSecret, MAX_BODY_BYTES };
