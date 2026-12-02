@@ -703,6 +703,193 @@ async function runFullTestSuite() {
     assert.ok(js.includes('filmingTip'));
   });
 
+  // БЛОК 11: МУЛЬТИТЕНАНТНОСТЬ (INITDATA), SQLITE БД, ADMIN GUARD И АВТО-АЛЕРТЫ (ЭТАП 3)
+  console.log('\n🔐 БЛОК 11: Мультитенантность, SQLite БД, Admin Guard и Авто-алерты (Этап 3)');
+  const { storage } = require('./services/storage');
+
+  function makeSignedInitData(userObj, botToken) {
+    const userJson = JSON.stringify(userObj);
+    const authDate = String(Math.floor(Date.now() / 1000));
+    const checkStr = `auth_date=${authDate}\nuser=${userJson}`;
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+    const hash = crypto.createHmac('sha256', secretKey).update(checkStr).digest('hex');
+    return `auth_date=${authDate}&user=${encodeURIComponent(userJson)}&hash=${hash}`;
+  }
+
+  await test('Хранилище использует реляционный SQLite (или Turso) и отдаёт storageBackend в /api/health', async () => {
+    const health = await simulateHttpRequest('GET', '/api/health');
+    assert.strictEqual(health.statusCode, 200);
+    assert.ok(['sqlite', 'turso', 'json'].includes(health.json.storageBackend));
+    assert.strictEqual(health.json.storageBackend, storage.backend);
+  });
+
+  await test('Строгая изоляция по telegram_user_id: User A и User B не видят и не могут удалить данные друг друга', async () => {
+    const apiCfg = await storage.getApiConfig();
+    const botToken = apiCfg.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '555444:MULTI_TENANT_TOKEN';
+    const prevEnv = process.env.TELEGRAM_BOT_TOKEN;
+    if (!apiCfg.telegramBotToken) process.env.TELEGRAM_BOT_TOKEN = botToken;
+
+    const initA = makeSignedInitData({ id: 100001, first_name: 'Alice' }, botToken);
+    const initB = makeSignedInitData({ id: 200002, first_name: 'Bob' }, botToken);
+    const tampered = `auth_date=1700000000&user=${encodeURIComponent('{"id":100001}')}&hash=${'a'.repeat(64)}`;
+
+    try {
+      // Поддельная подпись -> 401
+      const hackRes = await simulateHttpRequest('GET', '/api/plan', null, { 'x-telegram-init-data': tampered });
+      assert.strictEqual(hackRes.statusCode, 401, 'Подделанный X-Telegram-Init-Data обязан возвращать 401');
+
+      // User A добавляет идею в свой план
+      const createA = await simulateHttpRequest('POST', '/api/plan', {
+        title: 'Секретная идея Алисы',
+        platform: 'tiktok'
+      }, { 'x-telegram-init-data': initA });
+      assert.strictEqual(createA.statusCode, 200);
+      const aliceItemId = createA.json.item.id;
+
+      // User B запрашивает свой план — НЕ должен видеть идею Алисы
+      const planB = await simulateHttpRequest('GET', '/api/plan', null, { 'x-telegram-init-data': initB });
+      assert.strictEqual(planB.statusCode, 200);
+      assert.ok(!planB.json.plan.some(p => p.id === aliceItemId), 'User B не должен видеть записи User A');
+
+      // User B пытается изменить запись Алисы -> 404 (не найдено в его пространстве!)
+      const patchByB = await simulateHttpRequest('PATCH', `/api/plan/${aliceItemId}`, { status: 'done' }, {
+        'x-telegram-init-data': initB
+      });
+      assert.strictEqual(patchByB.statusCode, 404, 'User B не должен иметь доступа к PATCH записи User A');
+
+      // User B пытается удалить запись Алисы — запись у Алисы обязана остаться целой!
+      await simulateHttpRequest('DELETE', `/api/plan/${aliceItemId}`, null, { 'x-telegram-init-data': initB });
+      const planAAfter = await simulateHttpRequest('GET', '/api/plan', null, { 'x-telegram-init-data': initA });
+      assert.ok(planAAfter.json.plan.some(p => p.id === aliceItemId), 'Удаление от User B не должно затрагивать User A');
+
+      // Очистка тестовой записи Алисы
+      await simulateHttpRequest('DELETE', `/api/plan/${aliceItemId}`, null, { 'x-telegram-init-data': initA });
+    } finally {
+      if (prevEnv === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = prevEnv;
+    }
+  });
+
+  await test('ADMIN_TG_IDS блокирует не-администраторов на POST /api/settings/keys с HTTP 403', async () => {
+    const apiCfg = await storage.getApiConfig();
+    const botToken = apiCfg.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '555444:ADMIN_TEST_TOKEN';
+    const prevEnv = process.env.TELEGRAM_BOT_TOKEN;
+    const prevAdmins = process.env.ADMIN_TG_IDS;
+    if (!apiCfg.telegramBotToken) process.env.TELEGRAM_BOT_TOKEN = botToken;
+    process.env.ADMIN_TG_IDS = '999000111';
+
+    const initAdmin = makeSignedInitData({ id: 999000111, first_name: 'Owner' }, botToken);
+    const initRegular = makeSignedInitData({ id: 333444555, first_name: 'Guest' }, botToken);
+
+    try {
+      const guestAttempt = await simulateHttpRequest('POST', '/api/settings/keys', { youtubeApiKey: '' }, {
+        'x-telegram-init-data': initRegular
+      });
+      assert.strictEqual(guestAttempt.statusCode, 403, 'Обычный пользователь обязан получать HTTP 403');
+
+      const guestAcc = await simulateHttpRequest('GET', '/api/accounts', null, {
+        'x-telegram-init-data': initRegular
+      });
+      assert.strictEqual(guestAcc.json.userContext.isAdmin, false);
+
+      const adminAttempt = await simulateHttpRequest('POST', '/api/settings/keys', { youtubeApiKey: '' }, {
+        'x-telegram-init-data': initAdmin
+      });
+      assert.strictEqual(adminAttempt.statusCode, 200, 'Администратор из ADMIN_TG_IDS обязан получать HTTP 200');
+    } finally {
+      if (prevEnv === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = prevEnv;
+      if (prevAdmins === undefined) delete process.env.ADMIN_TG_IDS;
+      else process.env.ADMIN_TG_IDS = prevAdmins;
+    }
+  });
+
+  await test('Авто-алерты по нишам (PUT /api/alerts) и крон-рассылка (POST /api/cron/alerts) без дублей в один день', async () => {
+    const apiCfg = await storage.getApiConfig();
+    const botToken = apiCfg.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '555444:ALERTS_TEST_TOKEN';
+    const prevEnv = process.env.TELEGRAM_BOT_TOKEN;
+    const prevCron = process.env.CRON_SECRET;
+    if (!apiCfg.telegramBotToken) process.env.TELEGRAM_BOT_TOKEN = botToken;
+    process.env.CRON_SECRET = 'super_secret_cron_key_123';
+
+    const subChatId = 888777666;
+    const initSub = makeSignedInitData({ id: subChatId, first_name: 'Blogger' }, botToken);
+
+    const origFetch = global.fetch;
+    let deliveredMsgs = [];
+    global.fetch = async (url, opts) => {
+      if (url.includes('/sendMessage')) {
+        deliveredMsgs.push(JSON.parse(opts.body));
+        return { ok: true, json: async () => ({ ok: true, result: { message_id: 101 } }) };
+      }
+      return origFetch(url, opts);
+    };
+
+    try {
+      // Подписываемся на 2 ниши
+      const putRes = await simulateHttpRequest('PUT', '/api/alerts', {
+        enabled: true,
+        niches: ['авто', 'танцы'],
+        minGrowthPercent: 150
+      }, { 'x-telegram-init-data': initSub });
+      assert.strictEqual(putRes.statusCode, 200);
+      assert.strictEqual(putRes.json.subscription.enabled, true);
+      assert.deepStrictEqual(putRes.json.subscription.niches, ['авто', 'танцы']);
+
+      // Сбрасываем lastSentAt на вчера, чтобы гарантированно проверить рассылку
+      await storage.saveAlertSubscription(`tg_${subChatId}`, {
+        chatId: subChatId,
+        niches: ['авто', 'танцы'],
+        enabled: true,
+        minGrowthPercent: 150,
+        lastSentAt: '2026-01-01'
+      });
+
+      // Без секрета крон должен вернуть 401
+      const badCron = await simulateHttpRequest('POST', '/api/cron/alerts', {}, { 'x-cron-secret': 'bad' });
+      assert.strictEqual(badCron.statusCode, 401);
+
+      // Первый запуск крона отправляет дайджест
+      const cron1 = await simulateHttpRequest('POST', '/api/cron/alerts', {}, {
+        'x-cron-secret': 'super_secret_cron_key_123'
+      });
+      assert.strictEqual(cron1.statusCode, 200);
+      assert.ok(cron1.json.sent >= 1);
+      assert.ok(deliveredMsgs.some(m => m.chat_id === subChatId && m.text.includes('ДАЙДЖЕСТ ВЗЛЕТАЮЩИХ ТРЕНДОВ')));
+
+      // Повторный запуск крона в тот же день НЕ шлёт дубликат
+      const prevCount = deliveredMsgs.length;
+      const cron2 = await simulateHttpRequest('POST', '/api/cron/alerts', {}, {
+        'x-cron-secret': 'super_secret_cron_key_123'
+      });
+      assert.strictEqual(cron2.statusCode, 200);
+      assert.strictEqual(deliveredMsgs.length, prevCount, 'Повторный крон в тот же день не должен слать дубликат');
+
+      // Выключаем тестовую подписку после теста
+      await simulateHttpRequest('PUT', '/api/alerts', { enabled: false, niches: [] }, {
+        'x-telegram-init-data': initSub
+      });
+    } finally {
+      global.fetch = origFetch;
+      if (prevEnv === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = prevEnv;
+      if (prevCron === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prevCron;
+    }
+  });
+
+  await test('UI Stage 3 содержит авто-алерты, X-Telegram-Init-Data и deep-link startapp', async () => {
+    const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf-8');
+    const js = fs.readFileSync(path.join(__dirname, 'public', 'app.js'), 'utf-8');
+    assert.ok(html.includes('id="alertsEnabledToggle"'));
+    assert.ok(html.includes('id="alertsNichesInput"'));
+    assert.ok(html.includes('id="saveAlertsBtn"'));
+    assert.ok(html.includes('id="adminApiConfigBox"'));
+    assert.ok(js.includes('X-Telegram-Init-Data'));
+    assert.ok(js.includes('start_param'));
+    assert.ok(js.includes('/api/alerts'));
+  });
+
   console.log('\n==============================================================');
   console.log(`📊 ИТОГИ ТЕСТИРОВАНИЯ: УСПЕШНО: ${passed} | ОШИБОК: ${failed}`);
   console.log('==============================================================');

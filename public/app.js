@@ -27,6 +27,31 @@ function hapticSelection() {
   } catch (_) {}
 }
 
+// Изолированная авторизация запросов: в Telegram передаёт подписанный initData, в браузере — локальный ID сессии
+function getClientSessionId() {
+  try {
+    let sid = localStorage.getItem('tr_client_session');
+    if (!sid) {
+      sid = 's_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem('tr_client_session', sid);
+    }
+    return sid;
+  } catch (_) {
+    return '';
+  }
+}
+
+function apiFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (tg?.initData) {
+    headers['X-Telegram-Init-Data'] = tg.initData;
+  } else {
+    const sid = getClientSessionId();
+    if (sid) headers['X-Client-Session'] = sid;
+  }
+  return fetch(url, { ...options, headers });
+}
+
 // Состояние приложения
 const state = {
   platform: 'all',
@@ -171,7 +196,7 @@ async function sendFilmingKitToTelegram(kit, triggerBtn = null) {
     triggerBtn.textContent = '⏳ Отправка...';
   }
   try {
-    const res = await fetch('/api/telegram/send-kit', {
+    const res = await apiFetch('/api/telegram/send-kit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...kit, initData })
@@ -731,7 +756,7 @@ async function runAiScenarioGenerator() {
         const sc = scenarios[Number(btn.dataset.scIdx)];
         if (!sc) return;
         try {
-          await fetch('/api/plan', {
+          await apiFetch('/api/plan', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -795,7 +820,7 @@ async function runAiScenarioGenerator() {
 // ==========================================
 async function loadPlan() {
   try {
-    const res = await fetch('/api/plan');
+    const res = await apiFetch('/api/plan');
     const data = await res.json();
     state.plan = data.plan || [];
     document.getElementById('navPlanCount').textContent = state.plan.length;
@@ -808,7 +833,7 @@ async function loadPlan() {
 async function saveTrendToPlan(trend) {
   haptic('medium');
   try {
-    await fetch('/api/plan', {
+    await apiFetch('/api/plan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -874,7 +899,7 @@ function renderPlan() {
   container.querySelectorAll('.plan-status-select').forEach(sel => {
     sel.addEventListener('change', async () => {
       try {
-        await fetch(`/api/plan/${sel.dataset.id}`, {
+        await apiFetch(`/api/plan/${sel.dataset.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: sel.value })
@@ -900,7 +925,7 @@ function renderPlan() {
       if (!ok) return;
 
       try {
-        await fetch(`/api/plan/${btn.dataset.id}`, { method: 'DELETE' });
+        await apiFetch(`/api/plan/${btn.dataset.id}`, { method: 'DELETE' });
         hapticNotification('success');
         await loadPlan();
       } catch (_) {
@@ -911,13 +936,31 @@ function renderPlan() {
 }
 
 // ==========================================
-// 5. АККАУНТЫ YOUTUBE, TIKTOK, INSTAGRAM
+// 5. АККАУНТЫ YOUTUBE, TIKTOK, INSTAGRAM И АВТО-АЛЕРТЫ
 // ==========================================
 async function loadAccounts() {
   try {
-    const res = await fetch('/api/accounts');
+    const res = await apiFetch('/api/accounts');
     const data = await res.json();
     state.accounts = data.accounts || [];
+
+    // Отображение изолированного профиля пользователя и статуса БД
+    const isoBadge = document.getElementById('userIsolationBadge');
+    if (isoBadge && data.userContext) {
+      const uc = data.userContext;
+      const dbLabel = uc.storageBackend === 'turso' ? '☁️ Turso Cloud SQL' : uc.storageBackend === 'sqlite' ? '🗄️ SQLite DB' : '📄 Local Store';
+      const idLabel = uc.isTelegramAuth
+        ? `🔐 Личный профиль Telegram (ID: ${uc.telegramId})`
+        : `🌐 Локальная изолированная сессия`;
+      isoBadge.innerHTML = `<span>${idLabel}</span><span>${dbLabel}</span>`;
+      isoBadge.classList.remove('hidden');
+
+      // Скрываем панель серверных API-ключей для обычных пользователей, если задан ADMIN_TG_IDS
+      const adminBox = document.getElementById('adminApiConfigBox');
+      if (adminBox && uc.isAdmin === false) {
+        adminBox.classList.add('hidden');
+      }
+    }
 
     // Подставляем сохранённые API-ключи в поля ввода
     if (data.apiConfig) {
@@ -935,6 +978,23 @@ async function loadAccounts() {
     renderHeaderAccountPills();
   } catch (err) {
     console.error('loadAccounts error', err);
+  }
+}
+
+async function loadAlerts() {
+  try {
+    const res = await apiFetch('/api/alerts');
+    const data = await res.json();
+    if (!data.ok || !data.subscription) return;
+    const sub = data.subscription;
+    const toggle = document.getElementById('alertsEnabledToggle');
+    const input = document.getElementById('alertsNichesInput');
+    const sel = document.getElementById('alertsMinGrowthSelect');
+    if (toggle) toggle.checked = Boolean(sub.enabled);
+    if (input) input.value = (sub.niches || []).join(', ');
+    if (sel && sub.minGrowthPercent) sel.value = String(sub.minGrowthPercent);
+  } catch (err) {
+    console.error('loadAlerts error', err);
   }
 }
 
@@ -1002,7 +1062,7 @@ function renderAccounts() {
   container.querySelectorAll('.btn-acc-disconnect').forEach(btn => {
     btn.addEventListener('click', async () => {
       try {
-        await fetch('/api/accounts/disconnect', {
+        await apiFetch('/api/accounts/disconnect', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ platform: btn.dataset.platform })
@@ -1247,7 +1307,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     try {
-      await fetch('/api/plan', {
+      await apiFetch('/api/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1273,7 +1333,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const niche = document.getElementById('authNicheInput')?.value.trim();
 
     try {
-      await fetch('/api/accounts/connect', {
+      await apiFetch('/api/accounts/connect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1291,7 +1351,92 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Сохранение API ключей
+  // Быстрое добавление ниш в поле авто-алертов
+  document.querySelectorAll('.alert-niche-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      hapticSelection();
+      const input = document.getElementById('alertsNichesInput');
+      if (!input) return;
+      const existing = input.value.split(',').map(s => s.trim()).filter(Boolean);
+      const niche = pill.dataset.niche;
+      if (!existing.some(e => e.toLowerCase() === niche.toLowerCase())) {
+        if (existing.length >= 3) {
+          showToast('⚠️ Можно выбрать до 3 ниш для дайджеста', true);
+          return;
+        }
+        existing.push(niche);
+        input.value = existing.join(', ');
+      }
+    });
+  });
+
+  // Сохранение подписки на ежедневные алерты
+  document.getElementById('saveAlertsBtn')?.addEventListener('click', async () => {
+    haptic('medium');
+    const enabled = Boolean(document.getElementById('alertsEnabledToggle')?.checked);
+    const niches = (document.getElementById('alertsNichesInput')?.value || '')
+      .split(',').map(s => s.trim()).filter(Boolean).slice(0, 3);
+    const minGrowthPercent = Number(document.getElementById('alertsMinGrowthSelect')?.value || 200);
+
+    try {
+      const res = await apiFetch('/api/alerts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled, niches, minGrowthPercent })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Ошибка сохранения');
+      hapticNotification('success');
+      showToast(enabled ? '🔔 Авто-алерты включены!' : '⏸ Авто-алерты сохранены (выключены)');
+      const note = document.getElementById('alertsStatusNote');
+      if (note) {
+        note.textContent = enabled
+          ? `Подписка активна: ${data.subscription.niches.join(', ') || 'Все взлетающие тренды'} (от +${minGrowthPercent}%)`
+          : 'Подписка сохранена в выключенном состоянии.';
+        note.classList.remove('hidden');
+        setTimeout(() => note.classList.add('hidden'), 3500);
+      }
+    } catch (err) {
+      hapticNotification('error');
+      showToast(`❌ ${err.message}`, true);
+    }
+  });
+
+  // Тестовая отправка дайджеста прямо сейчас
+  document.getElementById('testAlertsBtn')?.addEventListener('click', async () => {
+    haptic('medium');
+    const btn = document.getElementById('testAlertsBtn');
+    const prev = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Собираем...';
+    }
+    try {
+      const res = await apiFetch('/api/alerts/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Ошибка теста');
+      hapticNotification('success');
+      if (data.delivered) {
+        showToast(`✈️ Дайджест (${data.count} тренда) отправлен в ваш чат с ботом!`);
+      } else {
+        showToast(`⚡ Собрано ${data.count} тренда (прямая доставка работает в Telegram)`);
+      }
+    } catch (err) {
+      hapticNotification('error');
+      showToast(`❌ ${err.message}`, true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    }
+  });
+
+  // Сохранение API ключей (только администратор при настроенном ADMIN_TG_IDS)
   document.getElementById('saveApiKeysBtn')?.addEventListener('click', async () => {
     const geminiApiKey = document.getElementById('cfgGeminiKey')?.value || '';
     const youtubeApiKey = document.getElementById('cfgYoutubeKey')?.value || '';
@@ -1299,12 +1444,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const telegramBotToken = document.getElementById('cfgTelegramToken')?.value || '';
 
     try {
-      const res = await fetch('/api/settings/keys', {
+      const res = await apiFetch('/api/settings/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ geminiApiKey, youtubeApiKey, rapidApiKey, telegramBotToken })
       });
       const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Доступ запрещён');
       hapticNotification('success');
       showToast('💾 API-ключи сохранены!');
       const notice = document.getElementById('apiSaveNotice');
@@ -1315,9 +1461,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       loadAccounts();
       loadTrends();
-    } catch (_) {
+    } catch (err) {
       hapticNotification('error');
-      showToast('❌ Ошибка сохранения ключей', true);
+      showToast(`❌ ${err.message || 'Ошибка сохранения ключей'}`, true);
     }
   });
 
@@ -1356,7 +1502,18 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  loadTrends();
+  // Deep-link обработка (?startapp=trend_<id> из дайджеста бота)
+  const urlParams = new URLSearchParams(window.location.search);
+  const startParam = tg?.initDataUnsafe?.start_param || urlParams.get('startapp') || '';
+
+  loadTrends().then(() => {
+    if (startParam.startsWith('trend_')) {
+      const targetId = startParam.slice(6);
+      const found = state.trends.find(t => t.id === targetId);
+      if (found) openTrendModal(found, false);
+    }
+  });
   loadPlan();
   loadAccounts();
+  loadAlerts();
 });

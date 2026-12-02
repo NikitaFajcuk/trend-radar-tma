@@ -1,0 +1,5 @@
+node_modules/
+.env
+data/trendradar.db
+data/trendradar.db-wal
+data/trendradar.db-shm

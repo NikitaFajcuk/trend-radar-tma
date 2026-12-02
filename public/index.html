@@ -207,10 +207,63 @@
         </p>
 
         <div id="accountsCardsContainer" class="accounts-list"></div>
+        <div id="userIsolationBadge" class="user-isolation-badge hidden"></div>
+      </section>
+
+      <!-- Панель авто-алертов и ежедневного дайджеста по нишам -->
+      <section class="section-box alerts-config-box">
+        <div class="alerts-header-row">
+          <div>
+            <h2>🔔 Авто-алерты по вашим нишам</h2>
+            <p class="muted-text" style="margin-bottom:0;">
+              Бот раз в сутки отбирает самые быстрорастущие тренды за 24–72 часа и присылает дайджест прямо в Telegram.
+            </p>
+          </div>
+          <label class="cyber-switch" title="Включить ежедневные алерты">
+            <input type="checkbox" id="alertsEnabledToggle" />
+            <span class="cyber-switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="form-group" style="margin-top:12px;">
+          <label for="alertsNichesInput">🎯 Ваши ниши (до 3 тем через запятую):</label>
+          <input
+            type="text"
+            id="alertsNichesInput"
+            class="full-input"
+            placeholder="Например: авто, танцы, мемы"
+          />
+          <div class="alert-quick-niches">
+            <button type="button" class="alert-niche-pill" data-niche="авто">+ авто</button>
+            <button type="button" class="alert-niche-pill" data-niche="танцы">+ танцы</button>
+            <button type="button" class="alert-niche-pill" data-niche="мемы">+ мемы</button>
+            <button type="button" class="alert-niche-pill" data-niche="лайфхак">+ лайфхак</button>
+            <button type="button" class="alert-niche-pill" data-niche="еда">+ еда</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="alertsMinGrowthSelect">🚀 Порог скорости роста тренда:</label>
+          <select id="alertsMinGrowthSelect" class="full-input">
+            <option value="150">От +150% (больше идей)</option>
+            <option value="200" selected>От +200% (оптимальный баланс)</option>
+            <option value="300">От +300% (только взрывной хайп)</option>
+          </select>
+        </div>
+
+        <div class="modal-sub-actions">
+          <button id="saveAlertsBtn" class="primary-search-btn" style="width:100%;">
+            💾 Сохранить подписку
+          </button>
+          <button id="testAlertsBtn" class="secondary-action-btn kit-tg-btn">
+            ⚡ Тест-дайджест
+          </button>
+        </div>
+        <div id="alertsStatusNote" class="save-notice hidden"></div>
       </section>
 
         <!-- Панель настройки Варианта 1 + Варианта 2 (YouTube API + RapidAPI + Telegram Bot Token) с пошаговым мастером -->
-      <section class="section-box api-config-box">
+      <section class="section-box api-config-box" id="adminApiConfigBox">
         <h2>⚙️ Помощник подключения Live API (Вариант 1 + 2)</h2>
         <p class="muted-text">
           Нажмите на любую инструкцию ниже, чтобы за 1 минуту бесплатно получить свой ключ и подключить реальные данные:

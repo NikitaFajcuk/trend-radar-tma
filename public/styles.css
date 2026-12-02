@@ -1772,3 +1772,104 @@ body.modal-open {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ========================================== */
+/* STAGE 3: MULTI-TENANT BADGE & ALERTS UI    */
+/* ========================================== */
+.user-isolation-badge {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #0d0d16;
+  border: 1px solid var(--border-color);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: #93c5fd;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.alerts-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cyber-switch {
+  position: relative;
+  display: inline-block;
+  width: 50px;
+  height: 28px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.cyber-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.cyber-switch-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: #1c1c2c;
+  border: 1.5px solid var(--border-color);
+  border-radius: 99px;
+  transition: all 0.2s ease;
+}
+
+.cyber-switch-slider::before {
+  content: '';
+  position: absolute;
+  height: 20px;
+  width: 20px;
+  left: 3px;
+  bottom: 2.5px;
+  background: #94a3b8;
+  border-radius: 50%;
+  transition: all 0.2s ease;
+}
+
+.cyber-switch input:checked + .cyber-switch-slider {
+  background: var(--cyber-volt-dim);
+  border-color: var(--cyber-volt);
+}
+
+.cyber-switch input:checked + .cyber-switch-slider::before {
+  transform: translateX(21px);
+  background: var(--cyber-volt);
+}
+
+.alert-quick-niches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.alert-niche-pill {
+  background: #161624;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.alert-niche-pill:hover,
+.alert-niche-pill:active {
+  border-color: var(--cyber-volt);
+  color: var(--cyber-volt);
+  background: var(--cyber-volt-dim);
+}
