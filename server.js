@@ -9,7 +9,7 @@ const {
   getLiveApiCacheStats
 } = require('./services/trendEngine');
 const { getTranslatorStats } = require('./services/translator');
-const { generateAdaptedIdeas } = require('./services/ideaGenerator');
+const { generateAdaptedIdeasAsync, getAiCacheStats } = require('./services/ideaGenerator');
 
 // Чтение .env файла без внешних библиотек
 function loadEnvFile() {
@@ -136,6 +136,55 @@ function isValidWebhookSecret(provided, expected) {
   const b = Buffer.from(expected, 'utf-8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Криптографическая проверка подписи Telegram.WebApp.initData (HMAC-SHA256 по спецификации Telegram).
+ * Исключает подделку chat_id и спам от чужого имени.
+ */
+function verifyTelegramInitData(initData, botToken) {
+  if (!initData || typeof initData !== 'string' || !botToken) {
+    return { ok: false, error: 'Missing initData or botToken' };
+  }
+  try {
+    const params = new URLSearchParams(initData);
+    const receivedHash = params.get('hash');
+    if (!receivedHash || !/^[0-9a-f]{64}$/i.test(receivedHash)) {
+      return { ok: false, error: 'Invalid hash format' };
+    }
+
+    const pairs = [];
+    for (const [k, v] of params.entries()) {
+      if (k !== 'hash') pairs.push(`${k}=${v}`);
+    }
+    pairs.sort();
+    const dataCheckString = pairs.join('\n');
+
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+    const computedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+
+    const a = Buffer.from(computedHash, 'hex');
+    const b = Buffer.from(receivedHash, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { ok: false, error: 'Signature mismatch' };
+    }
+
+    let user = null;
+    const rawUser = params.get('user');
+    if (rawUser) {
+      user = JSON.parse(rawUser);
+    }
+    return { ok: true, user };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+function escapeHtmlTg(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 async function tgApiCall(token, method, body) {
@@ -354,15 +403,62 @@ const server = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
     const pathname = parsedUrl.pathname;
 
-    // 0. GET /api/health — Статус сервиса, кэша Live API и переводчика
+    // 0. GET /api/health — Статус сервиса, кэша Live API, ИИ и переводчика
     if (req.method === 'GET' && pathname === '/api/health') {
+      const store = readStore();
+      const hasGeminiAi = Boolean(store.apiConfig?.geminiApiKey || process.env.GEMINI_API_KEY);
       return sendJson(res, 200, {
         ok: true,
         uptimeSec: Math.round(process.uptime()),
         botMode,
+        hasGeminiAi,
         translator: getTranslatorStats(),
-        liveApiCache: getLiveApiCacheStats()
+        liveApiCache: getLiveApiCacheStats(),
+        aiCache: getAiCacheStats()
       });
+    }
+
+    // 0c. POST /api/telegram/send-kit — Отправка «Пакета для съёмки» лично пользователю в Telegram-чат
+    if (req.method === 'POST' && pathname === '/api/telegram/send-kit') {
+      const store = readStore();
+      const token = currentBotToken || store.apiConfig?.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '';
+      if (!token) {
+        return sendJson(res, 503, { ok: false, error: 'Telegram-бот не подключён на сервере' });
+      }
+      const body = await parseBody(req);
+      const auth = verifyTelegramInitData(body.initData, token);
+      if (!auth.ok || !auth.user || !auth.user.id) {
+        return sendJson(res, 401, { ok: false, error: 'Доступно только внутри Telegram Mini App (ошибка подписи initData)' });
+      }
+
+      const lines = [
+        `🎬 <b>ПАКЕТ ДЛЯ СЪЁМКИ — TrendRadar</b>`,
+        ``,
+        `📌 <b>${escapeHtmlTg(body.title || 'Идея для ролика')}</b>`,
+        body.platform ? `📱 Платформа: <b>${escapeHtmlTg(String(body.platform).toUpperCase())}</b>` : '',
+        body.soundName ? `🎵 Звук: <i>${escapeHtmlTg(body.soundName)}</i>` : '',
+        body.dropSecond ? `⚡ Точка дропа: <code>${escapeHtmlTg(body.dropSecond)}</code>` : '',
+        body.hook ? `\n🎯 <b>Хук (0:00–0:03):</b>\n${escapeHtmlTg(body.hook)}` : '',
+        body.action ? `\n🎬 <b>Действие / Переход:</b>\n${escapeHtmlTg(body.action)}` : '',
+        body.onScreenText ? `\n📝 <b>Титры на экране:</b>\n<code>${escapeHtmlTg(body.onScreenText)}</code>` : '',
+        body.cta ? `\n💬 <b>Финал / CTA:</b>\n${escapeHtmlTg(body.cta)}` : '',
+        body.filmingTip ? `\n🎥 <b>Совет по съёмке:</b>\n${escapeHtmlTg(body.filmingTip)}` : '',
+        body.howToFilm ? `\n📋 <b>Пошагово:</b>\n${escapeHtmlTg(body.howToFilm)}` : '',
+        Array.isArray(body.hashtags) && body.hashtags.length ? `\n🏷 ${escapeHtmlTg(body.hashtags.join(' '))}` : '',
+        body.originalUrl ? `\n🔗 <a href="${escapeHtmlTg(body.originalUrl)}">Открыть оригинал тренда</a>` : ''
+      ].filter(Boolean);
+
+      const tgRes = await tgApiCall(token, 'sendMessage', {
+        chat_id: auth.user.id,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        text: lines.join('\n').slice(0, 4000)
+      });
+
+      if (!tgRes || !tgRes.ok) {
+        return sendJson(res, 502, { ok: false, error: tgRes?.description || 'Не удалось отправить сообщение в Telegram' });
+      }
+      return sendJson(res, 200, { ok: true, delivered: true });
     }
 
     // 0b. POST /api/telegram/webhook — Приём апдейтов Telegram без гонок Long Polling
@@ -444,11 +540,13 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // 2. POST /api/generate-idea
+  // 2. POST /api/generate-idea (Gemini 2.5 Flash LLM + умный резервный генератор)
   if (req.method === 'POST' && pathname === '/api/generate-idea') {
     try {
       const body = await parseBody(req);
-      const result = generateAdaptedIdeas(body);
+      const store = readStore();
+      const geminiApiKey = store.apiConfig?.geminiApiKey || process.env.GEMINI_API_KEY || '';
+      const result = await generateAdaptedIdeasAsync({ ...body, geminiApiKey });
       return sendJson(res, 200, { ok: true, result });
     } catch (err) {
       return sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
@@ -507,6 +605,7 @@ const server = http.createServer(async (req, res) => {
     const ytKey = store.apiConfig?.youtubeApiKey || process.env.YOUTUBE_API_KEY || '';
     const rpKey = store.apiConfig?.rapidApiKey || process.env.RAPIDAPI_KEY || '';
     const tgTok = store.apiConfig?.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '';
+    const gmKey = store.apiConfig?.geminiApiKey || process.env.GEMINI_API_KEY || '';
     return sendJson(res, 200, {
       ok: true,
       accounts: store.accounts || [],
@@ -514,9 +613,11 @@ const server = http.createServer(async (req, res) => {
         hasYoutubeKey: Boolean(ytKey),
         hasRapidApiKey: Boolean(rpKey),
         hasTelegramToken: Boolean(tgTok),
+        hasGeminiKey: Boolean(gmKey),
         maskedYoutubeKey: ytKey ? `${ytKey.slice(0, 4)}...${ytKey.slice(-4)}` : '',
         maskedRapidApiKey: rpKey ? `${rpKey.slice(0, 4)}...${rpKey.slice(-4)}` : '',
         maskedTelegramToken: tgTok ? `${tgTok.slice(0, 5)}...${tgTok.slice(-4)}` : '',
+        maskedGeminiKey: gmKey ? `${gmKey.slice(0, 4)}...${gmKey.slice(-4)}` : '',
         webappUrl: store.apiConfig?.webappUrl || process.env.WEBAPP_URL || `http://localhost:${PORT}`
       }
     });
@@ -563,15 +664,16 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true, accounts: store.accounts });
   }
 
-  // 5. Настройки API ключей (Вариант 1 + Вариант 2) — не затираем существующий ключ пустой строкой
+  // 5. Настройки API ключей (YouTube + RapidAPI + Gemini LLM + Telegram Bot) — не затираем существующий ключ пустой строкой
   if (req.method === 'POST' && pathname === '/api/settings/keys') {
     const store = readStore();
-    const { youtubeApiKey, rapidApiKey, telegramBotToken, webappUrl } = await parseBody(req);
+    const { youtubeApiKey, rapidApiKey, telegramBotToken, geminiApiKey, webappUrl } = await parseBody(req);
     store.apiConfig = {
       ...store.apiConfig,
       ...(typeof youtubeApiKey === 'string' && youtubeApiKey.trim() ? { youtubeApiKey: youtubeApiKey.trim() } : {}),
       ...(typeof rapidApiKey === 'string' && rapidApiKey.trim() ? { rapidApiKey: rapidApiKey.trim() } : {}),
       ...(typeof telegramBotToken === 'string' && telegramBotToken.trim() ? { telegramBotToken: telegramBotToken.trim() } : {}),
+      ...(typeof geminiApiKey === 'string' && geminiApiKey.trim() ? { geminiApiKey: geminiApiKey.trim() } : {}),
       ...(typeof webappUrl === 'string' && webappUrl.trim() ? { webappUrl: webappUrl.trim() } : {})
     };
     writeStore(store);
@@ -582,11 +684,12 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       ok: true,
-      message: 'Настройки Live API успешно сохранены!',
+      message: 'Настройки Live API и Gemini ИИ успешно сохранены!',
       apiConfig: {
         hasYoutubeKey: Boolean(store.apiConfig.youtubeApiKey),
         hasRapidApiKey: Boolean(store.apiConfig.rapidApiKey),
         hasTelegramToken: Boolean(store.apiConfig.telegramBotToken),
+        hasGeminiKey: Boolean(store.apiConfig.geminiApiKey),
         webappUrl: store.apiConfig.webappUrl
       }
     });
@@ -634,4 +737,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, getWebhookSecret, MAX_BODY_BYTES };
+module.exports = { server, getWebhookSecret, verifyTelegramInitData, MAX_BODY_BYTES };

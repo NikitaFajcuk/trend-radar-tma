@@ -1643,3 +1643,132 @@ body.modal-open {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ========================================== */
+/* STAGE 2: AI ENGINE BADGE, FILMING KIT & TOAST */
+/* ========================================== */
+.ai-engine-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: #111118;
+  border: 1.5px solid var(--border-color);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.ai-engine-banner.ai-live {
+  border-color: var(--cyber-volt);
+  background: linear-gradient(135deg, rgba(226, 249, 82, 0.12), rgba(37, 99, 235, 0.08));
+}
+
+.ai-engine-pill {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--cyber-volt);
+  color: var(--cyber-volt-text);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ai-engine-pill.fallback-pill {
+  background: #1e2030;
+  color: #93c5fd;
+  border: 1px solid var(--electric-cobalt-border);
+}
+
+.scenario-screen-text {
+  background: #0b0b12;
+  border: 1px dashed var(--cyber-volt-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--cyber-volt);
+  line-height: 1.45;
+}
+
+.scenario-tip-box {
+  background: rgba(37, 99, 235, 0.1);
+  border-left: 3px solid var(--electric-cobalt);
+  border-radius: 0 8px 8px 0;
+  padding: 7px 10px;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.scenario-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.scenario-actions-row .mini-action-btn {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px 6px;
+  font-size: 0.72rem;
+}
+
+.kit-tg-btn {
+  background: rgba(37, 99, 235, 0.18) !important;
+  border-color: var(--electric-cobalt) !important;
+  color: #93c5fd !important;
+}
+
+.kit-copy-btn {
+  background: rgba(226, 249, 82, 0.1) !important;
+  border-color: var(--cyber-volt-border) !important;
+  color: var(--cyber-volt) !important;
+}
+
+.cyber-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 9999;
+  max-width: calc(100vw - 28px);
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: #141422;
+  color: #ffffff;
+  border: 1.5px solid var(--cyber-volt);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75);
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-align: center;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.cyber-toast.toast-error {
+  border-color: #ff2a5f;
+  color: #fda4af;
+}
+
+.cyber-toast.hidden {
+  display: none;
+}
+
+@media (max-width: 380px) {
+  .scenario-actions-row {
+    grid-template-columns: 1fr;
+  }
+}

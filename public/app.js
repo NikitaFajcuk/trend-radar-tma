@@ -71,7 +71,7 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-// Управление модальными окнами и Telegram BackButton
+// Управление модальными окнами и Telegram BackButton (без утечки слушателей)
 function openModal(modalId) {
   haptic('light');
   document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.add('hidden'));
@@ -79,8 +79,9 @@ function openModal(modalId) {
   document.body.classList.add('modal-open');
 
   if (tg?.BackButton) {
-    tg.BackButton.show();
+    try { tg.BackButton.offClick(closeAllModals); } catch (_) {}
     tg.BackButton.onClick(closeAllModals);
+    tg.BackButton.show();
   }
 }
 
@@ -88,14 +89,112 @@ function closeAllModals() {
   document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.add('hidden'));
   document.body.classList.remove('modal-open');
 
-  // Устранение утечки звука: останавливаем и очищаем плеер YouTube
+  // Устранение утечки звука: останавливаем и очищаем плеер YouTube / HTML5 video
   const playerBox = document.getElementById('modalVideoPlayerBox');
   if (playerBox) {
     playerBox.innerHTML = '';
   }
 
   if (tg?.BackButton) {
+    try { tg.BackButton.offClick(closeAllModals); } catch (_) {}
     tg.BackButton.hide();
+  }
+}
+
+let toastTimer = null;
+function showToast(message, isError = false) {
+  const el = document.getElementById('cyberToast');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle('toast-error', Boolean(isError));
+  el.classList.remove('hidden');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, 2800);
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+function formatFilmingKitText(kit) {
+  return [
+    `🎬 ПАКЕТ ДЛЯ СЪЁМКИ — TrendRadar`,
+    `📌 ${kit.title || 'Идея для видео'}`,
+    kit.platform ? `📱 Платформа: ${String(kit.platform).toUpperCase()}` : '',
+    kit.soundName ? `🎵 Звук: ${kit.soundName}` : '',
+    kit.dropSecond ? `⚡ Точка дропа: ${kit.dropSecond}` : '',
+    kit.hook ? `\n🎯 Хук (0:00–0:03):\n${kit.hook}` : '',
+    kit.action ? `\n🎬 Действие / Переход:\n${kit.action}` : '',
+    kit.onScreenText ? `\n📝 Титры на экране:\n${kit.onScreenText}` : '',
+    kit.cta ? `\n💬 Финал / CTA:\n${kit.cta}` : '',
+    kit.filmingTip ? `\n🎥 Совет по съёмке:\n${kit.filmingTip}` : '',
+    kit.howToFilm ? `\n📋 Пошагово:\n${kit.howToFilm}` : '',
+    Array.isArray(kit.hashtags) && kit.hashtags.length ? `\n🏷 ${kit.hashtags.join(' ')}` : '',
+    kit.originalUrl ? `\n🔗 Оригинал: ${kit.originalUrl}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+async function sendFilmingKitToTelegram(kit, triggerBtn = null) {
+  haptic('medium');
+  const initData = tg?.initData || '';
+  if (!initData) {
+    // Открыто в обычном браузере вне Telegram — копируем в буфер и честно предупреждаем
+    await copyTextToClipboard(formatFilmingKitText(kit));
+    hapticNotification('success');
+    showToast('📋 Скопировано в буфер (отправка ботом работает внутри Telegram)');
+    return;
+  }
+
+  const prevText = triggerBtn ? triggerBtn.textContent : '';
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = '⏳ Отправка...';
+  }
+  try {
+    const res = await fetch('/api/telegram/send-kit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...kit, initData })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Не удалось отправить в Telegram');
+    }
+    hapticNotification('success');
+    showToast('✈️ Пакет для съёмки отправлен в ваш чат с ботом!');
+    if (triggerBtn) triggerBtn.textContent = '✅ Отправлено!';
+  } catch (err) {
+    hapticNotification('error');
+    await copyTextToClipboard(formatFilmingKitText(kit));
+    showToast(`⚠️ ${err.message} — пакет скопирован в буфер`, true);
+    if (triggerBtn) triggerBtn.textContent = prevText;
+  } finally {
+    if (triggerBtn) {
+      setTimeout(() => {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = prevText;
+      }, 1800);
+    }
   }
 }
 
@@ -564,7 +663,7 @@ async function runAiScenarioGenerator() {
   const userNiche = document.getElementById('aiNicheInput')?.value.trim() || 'танцы / автозапчасти';
 
   const container = document.getElementById('aiResultsContainer');
-  container.innerHTML = `<div class="section-box">⏳ Генерация сценариев под нишу «${escapeHtml(userNiche)}»...</div>`;
+  container.innerHTML = `<div class="section-box">⏳ Генерируем 3 уникальных сценария под нишу «${escapeHtml(userNiche)}»...</div>`;
 
   try {
     const res = await fetch('/api/generate-idea', {
@@ -572,7 +671,10 @@ async function runAiScenarioGenerator() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         trendTitle: trend.title || 'Трендовый звук',
+        trendDescription: trend.description || '',
+        trendHowToFilm: trend.howToFilm || '',
         trendSound: trend.soundName || 'Популярная музыка',
+        dropSecond: trend.dropSecond || '0:03',
         platform: trend.platform || 'tiktok',
         userNiche
       })
@@ -582,46 +684,97 @@ async function runAiScenarioGenerator() {
       throw new Error(data.error || 'Сбой генерации');
     }
 
-    const { scenarios, sound } = data.result;
-    container.innerHTML = scenarios.map(sc => `
-      <div class="ai-scenario-card">
+    const { scenarios, sound, dropSecond, aiPowered, engine } = data.result;
+    const engineBanner = aiPowered
+      ? `<div class="ai-engine-banner ai-live"><span>✨ Сгенерировано живой нейросетью под механику тренда</span><span class="ai-engine-pill">⚡ ${escapeHtml(engine || 'Gemini 2.5 Flash')}</span></div>`
+      : `<div class="ai-engine-banner"><span>⚙️ Контекстный режим (добавьте Gemini API Key в «Аккаунты» для живой LLM)</span><span class="ai-engine-pill fallback-pill">Smart Engine</span></div>`;
+
+    container.innerHTML = engineBanner + scenarios.map((sc, idx) => `
+      <div class="ai-scenario-card" data-sc-idx="${idx}">
         <span class="scenario-badge">${escapeHtml(sc.badge)}</span>
         <h3 style="font-size:0.98rem; margin-bottom:6px;">${escapeHtml(sc.title)}</h3>
-        <div class="scenario-step"><strong>🎯 Хук (Первые 3 сек):</strong><br>${escapeHtml(sc.hook)}</div>
+        <div class="scenario-step"><strong>🎯 Хук (0:00–${escapeHtml(dropSecond || '0:03')}):</strong><br>${escapeHtml(sc.hook)}</div>
         <div class="scenario-step"><strong>🎬 Основное действие и переход:</strong><br>${escapeHtml(sc.action)}</div>
-        <div class="scenario-step"><strong>💬 Финал / Призыв к комментариям:</strong><br>${escapeHtml(sc.cta)}</div>
-        <button class="mini-action-btn save-sc-btn" style="margin-top:10px; width:100%; padding:9px;"
-          data-title="${escapeHtml(sc.title)}"
-          data-notes="${escapeHtml(sc.hook + ' | ' + sc.action)}"
-          data-sound="${escapeHtml(sound || '')}">
-          📋 Сохранить этот сценарий в Контент-план
-        </button>
+        ${sc.onScreenText ? `<div class="scenario-screen-text"><strong>📝 Титры на экране:</strong> ${escapeHtml(sc.onScreenText)}</div>` : ''}
+        <div class="scenario-step" style="margin-top:8px;"><strong>💬 Финал / Призыв к комментариям:</strong><br>${escapeHtml(sc.cta)}</div>
+        ${sc.filmingTip ? `<div class="scenario-tip-box"><strong>🎥 Совет по съёмке:</strong> ${escapeHtml(sc.filmingTip)}</div>` : ''}
+        <div class="scenario-actions-row">
+          <button class="mini-action-btn save-sc-btn" data-sc-idx="${idx}">
+            🗂 В план
+          </button>
+          <button class="mini-action-btn kit-copy-btn copy-sc-btn" data-sc-idx="${idx}">
+            📋 Копировать
+          </button>
+          <button class="mini-action-btn kit-tg-btn tg-sc-btn" data-sc-idx="${idx}">
+            ✈️ В Telegram
+          </button>
+        </div>
       </div>
     `).join('');
 
+    const buildKitFromScenario = (sc) => ({
+      title: sc.title,
+      platform: trend.platform || 'tiktok',
+      soundName: sound || trend.soundName || '',
+      dropSecond: dropSecond || trend.dropSecond || '0:03',
+      hook: sc.hook,
+      action: sc.action,
+      onScreenText: sc.onScreenText || '',
+      cta: sc.cta,
+      filmingTip: sc.filmingTip || '',
+      hashtags: trend.hashtags || [],
+      originalUrl: trend.originalUrl || ''
+    });
+
     container.querySelectorAll('.save-sc-btn').forEach(btn => {
       btn.addEventListener('click', async () => {
+        const sc = scenarios[Number(btn.dataset.scIdx)];
+        if (!sc) return;
         try {
           await fetch('/api/plan', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              title: btn.dataset.title,
+              trendId: trend.id || '',
+              title: sc.title,
               platform: trend.platform || 'tiktok',
               category: `ИИ-Адаптация: ${userNiche}`,
               nicheQuery: userNiche,
-              notes: btn.dataset.notes,
-              soundName: btn.dataset.sound,
+              notes: `${sc.hook}\n${sc.action}${sc.onScreenText ? `\nТитры: ${sc.onScreenText}` : ''}`,
+              soundName: sound || '',
               status: 'idea'
             })
           });
           hapticNotification('success');
+          showToast('✅ Сценарий добавлен в Контент-план!');
           await loadPlan();
-          btn.textContent = '✅ Сохранено в Контент-план!';
+          btn.textContent = '✅ В плане';
         } catch (_) {
           hapticNotification('error');
           btn.textContent = '❌ Ошибка';
         }
+      });
+    });
+
+    container.querySelectorAll('.copy-sc-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const sc = scenarios[Number(btn.dataset.scIdx)];
+        if (!sc) return;
+        const ok = await copyTextToClipboard(formatFilmingKitText(buildKitFromScenario(sc)));
+        if (ok) {
+          hapticNotification('success');
+          showToast('📋 Сценарий и звук скопированы в буфер!');
+          btn.textContent = '✅ Готово';
+          setTimeout(() => { btn.textContent = '📋 Копировать'; }, 1500);
+        }
+      });
+    });
+
+    container.querySelectorAll('.tg-sc-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const sc = scenarios[Number(btn.dataset.scIdx)];
+        if (!sc) return;
+        await sendFilmingKitToTelegram(buildKitFromScenario(sc), btn);
       });
     });
   } catch (err) {
@@ -768,9 +921,11 @@ async function loadAccounts() {
 
     // Подставляем сохранённые API-ключи в поля ввода
     if (data.apiConfig) {
+      const gmInput = document.getElementById('cfgGeminiKey');
       const ytInput = document.getElementById('cfgYoutubeKey');
       const rpInput = document.getElementById('cfgRapidKey');
       const tgInput = document.getElementById('cfgTelegramToken');
+      if (gmInput && data.apiConfig.hasGeminiKey) gmInput.placeholder = `Активен (${data.apiConfig.maskedGeminiKey || 'OK'})`;
       if (ytInput && data.apiConfig.hasYoutubeKey) ytInput.placeholder = `Активен (${data.apiConfig.maskedYoutubeKey || 'OK'})`;
       if (rpInput && data.apiConfig.hasRapidApiKey) rpInput.placeholder = `Активен (${data.apiConfig.maskedRapidApiKey || 'OK'})`;
       if (tgInput && data.apiConfig.hasTelegramToken) tgInput.placeholder = `Активен (${data.apiConfig.maskedTelegramToken || 'OK'})`;
@@ -1017,14 +1172,54 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('modalSavePlanBtn')?.addEventListener('click', async () => {
     if (state.selectedTrend) {
       await saveTrendToPlan(state.selectedTrend);
+      showToast('🗂 Тренд добавлен в Контент-план!');
       const btn = document.getElementById('modalSavePlanBtn');
       if (btn) {
         btn.textContent = '✅ Добавлено в план!';
         setTimeout(() => {
-          btn.textContent = '📋 В контент-план';
+          btn.textContent = '🗂 В контент-план';
         }, 1500);
       }
     }
+  });
+
+  document.getElementById('modalCopyKitBtn')?.addEventListener('click', async () => {
+    const t = state.selectedTrend;
+    if (!t) return;
+    const kitText = formatFilmingKitText({
+      title: t.title,
+      platform: t.platform,
+      soundName: t.soundName,
+      dropSecond: t.dropSecond || '0:03',
+      howToFilm: t.howToFilm,
+      hashtags: t.hashtags || [],
+      originalUrl: t.originalUrl || ''
+    });
+    const ok = await copyTextToClipboard(kitText);
+    if (ok) {
+      hapticNotification('success');
+      showToast('📋 Пакет для съёмки скопирован в буфер!');
+      const btn = document.getElementById('modalCopyKitBtn');
+      if (btn) {
+        btn.textContent = '✅ Скопировано!';
+        setTimeout(() => { btn.textContent = '📋 Копировать пакет'; }, 1500);
+      }
+    }
+  });
+
+  document.getElementById('modalSendTgBtn')?.addEventListener('click', async () => {
+    const t = state.selectedTrend;
+    if (!t) return;
+    const btn = document.getElementById('modalSendTgBtn');
+    await sendFilmingKitToTelegram({
+      title: t.title,
+      platform: t.platform,
+      soundName: t.soundName,
+      dropSecond: t.dropSecond || '0:03',
+      howToFilm: t.howToFilm,
+      hashtags: t.hashtags || [],
+      originalUrl: t.originalUrl || ''
+    }, btn);
   });
 
   // ИИ-Сценарист
@@ -1047,7 +1242,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const title = document.getElementById('customPlanTitleInput')?.value.trim();
     const notes = document.getElementById('customPlanNotesInput')?.value.trim() || '';
     if (!title) {
-      alert('Укажите название идеи или тренда');
+      hapticNotification('error');
+      showToast('⚠️ Укажите название идеи или тренда', true);
       return;
     }
     try {
@@ -1097,6 +1293,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Сохранение API ключей
   document.getElementById('saveApiKeysBtn')?.addEventListener('click', async () => {
+    const geminiApiKey = document.getElementById('cfgGeminiKey')?.value || '';
     const youtubeApiKey = document.getElementById('cfgYoutubeKey')?.value || '';
     const rapidApiKey = document.getElementById('cfgRapidKey')?.value || '';
     const telegramBotToken = document.getElementById('cfgTelegramToken')?.value || '';
@@ -1105,19 +1302,22 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await fetch('/api/settings/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ youtubeApiKey, rapidApiKey, telegramBotToken })
+        body: JSON.stringify({ geminiApiKey, youtubeApiKey, rapidApiKey, telegramBotToken })
       });
       const data = await res.json();
       hapticNotification('success');
+      showToast('💾 API-ключи сохранены!');
       const notice = document.getElementById('apiSaveNotice');
       if (notice) {
         notice.textContent = data.message || 'Ключи сохранены!';
         notice.classList.remove('hidden');
         setTimeout(() => notice.classList.add('hidden'), 3500);
       }
+      loadAccounts();
       loadTrends();
     } catch (_) {
       hapticNotification('error');
+      showToast('❌ Ошибка сохранения ключей', true);
     }
   });
 

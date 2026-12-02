@@ -244,9 +244,23 @@
               <p>3. Скопируйте выданный HTTP API Token (вида <code>123456789:AAH...</code>) и вставьте ниже.</p>
             </div>
           </details>
+
+          <details class="api-guide-item">
+            <summary>✨ 4. Как включить реальный ИИ-Сценарист Gemini 2.5 Flash (бесплатно)</summary>
+            <div class="guide-steps">
+              <p>1. Откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio (API Keys)</a> и нажмите <strong>Create API Key</strong>.</p>
+              <p>2. Скопируйте ключ (начинается на <code>AIzaSy...</code>) и вставьте в поле <strong>Gemini API Key</strong> ниже.</p>
+              <p>3. После сохранения вкладка «Сценарист» переключится с шаблонов на живую нейросеть <code>Gemini 2.5 Flash</code>.</p>
+            </div>
+          </details>
         </div>
 
         <div class="form-group" style="margin-top:14px;">
+          <label for="cfgGeminiKey">✨ Gemini API Key (Живой ИИ-Сценарист — Gemini 2.5 Flash):</label>
+          <input type="password" id="cfgGeminiKey" class="full-input" placeholder="AIzaSy... (бесплатный ключ из Google AI Studio)" />
+        </div>
+
+        <div class="form-group">
           <label for="cfgYoutubeKey">🔑 YouTube Data API v3 Key (Вариант 1 — Живой поиск Shorts):</label>
           <input type="password" id="cfgYoutubeKey" class="full-input" placeholder="AIzaSy..." />
         </div>
@@ -342,8 +356,16 @@
             ✨ Адаптировать под мою нишу
           </button>
           <div class="modal-sub-actions">
+            <button id="modalSendTgBtn" class="secondary-action-btn kit-tg-btn">
+              ✈️ В мой Telegram
+            </button>
+            <button id="modalCopyKitBtn" class="secondary-action-btn kit-copy-btn">
+              📋 Копировать пакет
+            </button>
+          </div>
+          <div class="modal-sub-actions">
             <button id="modalSavePlanBtn" class="secondary-action-btn">
-              📋 В контент-план
+              🗂 В контент-план
             </button>
             <a id="modalOriginalLink" href="#" target="_blank" rel="noopener" class="secondary-action-btn link-center">
               ↗ Открыть в соцсети
@@ -430,6 +452,8 @@
         <span class="nav-label">Аккаунты</span>
       </button>
     </nav>
+    <!-- Плавающее уведомление (Toast) -->
+    <div id="cyberToast" class="cyber-toast hidden" role="status" aria-live="polite"></div>
   </div>
 
   <script src="/app.js"></script>

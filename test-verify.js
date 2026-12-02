@@ -516,6 +516,193 @@ async function runFullTestSuite() {
     }
   });
 
+  // БЛОК 10: ИИ-СЦЕНАРИСТ GEMINI LLM, INITDATA HMAC И ОТПРАВКА ПАКЕТА В TELEGRAM (ЭТАП 2)
+  console.log('\n✨ БЛОК 10: Gemini LLM Сценарист, Telegram initData HMAC и Filming Kit (Этап 2)');
+  const crypto = require('crypto');
+  const { generateAdaptedIdeasAsync, clearAiCache } = require('./services/ideaGenerator');
+  const { verifyTelegramInitData } = require('./server');
+
+  await test('Gemini 2.5 Flash LLM генерирует структурированные сценарии с титрами и кэширует результат', async () => {
+    clearAiCache();
+    const origFetch = global.fetch;
+    let calls = 0;
+    global.fetch = async (url) => {
+      calls++;
+      assert.ok(url.includes('gemini-2.5-flash:generateContent'));
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  scenarios: [
+                    {
+                      badge: '🔥 Охват',
+                      title: 'AI Сценарий 1',
+                      hook: '0:00–0:03 | Хук про автозапчасти крупным планом',
+                      action: '0:03–0:10 | Резкая склейка на дропе',
+                      onScreenText: 'ЭТО спасёт мотор ⚡',
+                      cta: 'Напиши марку авто в комменты!',
+                      filmingTip: 'Снимай на 0.5x при боковом свете'
+                    },
+                    {
+                      badge: '😂 Юмор',
+                      title: 'AI Сценарий 2',
+                      hook: '0:00–0:03 | POV в гараже',
+                      action: '0:03–0:10 | Быстрая смена планов',
+                      onScreenText: 'Зашёл на 5 минут...',
+                      cta: 'Отправь другу!',
+                      filmingTip: 'Добавь зум на бит'
+                    },
+                    {
+                      badge: '💎 Эксперт',
+                      title: 'AI Сценарий 3',
+                      hook: '0:00–0:03 | Сравнение деталей',
+                      action: '0:03–0:12 | Макро тест швов',
+                      onScreenText: 'Оригинал vs Реплика',
+                      cta: 'Сохрани ролик!',
+                      filmingTip: 'Используй петличку для ASMR'
+                    }
+                  ]
+                })
+              }]
+            }
+          }]
+        })
+      };
+    };
+    try {
+      const first = await generateAdaptedIdeasAsync({
+        trendTitle: 'Zoom Bounce',
+        trendSound: 'Phonk Beat',
+        dropSecond: '0:03',
+        platform: 'tiktok',
+        userNiche: 'автозапчасти',
+        geminiApiKey: 'FAKE_GEMINI_KEY'
+      });
+      assert.strictEqual(first.aiPowered, true);
+      assert.strictEqual(first.engine, 'gemini-2.5-flash');
+      assert.strictEqual(first.scenarios.length, 3);
+      assert.ok(first.scenarios[0].onScreenText.includes('мотор'));
+      assert.ok(first.scenarios[0].filmingTip.includes('0.5x'));
+      assert.strictEqual(calls, 1);
+
+      // Повторный вызов — из TTL-кэша (0 новых HTTP-запросов)
+      const second = await generateAdaptedIdeasAsync({
+        trendTitle: 'Zoom Bounce',
+        trendSound: 'Phonk Beat',
+        dropSecond: '0:03',
+        platform: 'tiktok',
+        userNiche: 'автозапчасти',
+        geminiApiKey: 'FAKE_GEMINI_KEY'
+      });
+      assert.strictEqual(second.aiPowered, true);
+      assert.strictEqual(calls, 1, 'Повторная генерация должна браться из TTL-кэша');
+    } finally {
+      global.fetch = origFetch;
+      clearAiCache();
+    }
+  });
+
+  await test('При сбое Gemini API генератор мягко откатывается на контекстный Smart Engine', async () => {
+    clearAiCache();
+    const origFetch = global.fetch;
+    global.fetch = async () => ({ ok: false, status: 429 });
+    try {
+      const res = await generateAdaptedIdeasAsync({
+        trendTitle: 'Car Seat Dance',
+        trendSound: 'Million Dollar Baby',
+        dropSecond: '0:04',
+        platform: 'instagram',
+        userNiche: 'детейлинг',
+        geminiApiKey: 'FAKE_KEY_429'
+      });
+      assert.strictEqual(res.aiPowered, false);
+      assert.strictEqual(res.engine, 'smart-template');
+      assert.strictEqual(res.scenarios.length, 3);
+      assert.ok(res.scenarios[0].onScreenText.length > 5);
+      assert.ok(res.scenarios[0].filmingTip.length > 5);
+      assert.ok(res.scenarios[0].hook.includes('0:04'));
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  await test('Telegram initData HMAC-SHA256 подпись и POST /api/telegram/send-kit защищают отправку', async () => {
+    const storePath = path.join(__dirname, 'data', 'store.json');
+    const storeData = JSON.parse(fs.readFileSync(storePath, 'utf-8'));
+    const activeToken = storeData.apiConfig?.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '999888:TEST_HMAC_TOKEN';
+    const prevEnvToken = process.env.TELEGRAM_BOT_TOKEN;
+    if (!storeData.apiConfig?.telegramBotToken) {
+      process.env.TELEGRAM_BOT_TOKEN = activeToken;
+    }
+
+    // Собираем криптографически валидную строку Telegram.WebApp.initData
+    const userJson = JSON.stringify({ id: 777555333, first_name: 'Creator' });
+    const authDate = String(Math.floor(Date.now() / 1000));
+    const checkStr = `auth_date=${authDate}\nuser=${userJson}`;
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(activeToken).digest();
+    const validHash = crypto.createHmac('sha256', secretKey).update(checkStr).digest('hex');
+    const validInitData = `auth_date=${authDate}&user=${encodeURIComponent(userJson)}&hash=${validHash}`;
+    const tamperedInitData = `auth_date=${authDate}&user=${encodeURIComponent(userJson)}&hash=${'0'.repeat(64)}`;
+
+    assert.strictEqual(verifyTelegramInitData(validInitData, activeToken).ok, true);
+    assert.strictEqual(verifyTelegramInitData(tamperedInitData, activeToken).ok, false);
+
+    const origFetch = global.fetch;
+    let sentPayload = null;
+    global.fetch = async (url, opts) => {
+      if (url.includes('/sendMessage')) {
+        sentPayload = JSON.parse(opts.body);
+        return { ok: true, json: async () => ({ ok: true, result: { message_id: 42 } }) };
+      }
+      return origFetch(url, opts);
+    };
+
+    try {
+      const badRes = await simulateHttpRequest('POST', '/api/telegram/send-kit', {
+        initData: tamperedInitData,
+        title: 'Хакерская попытка'
+      });
+      assert.strictEqual(badRes.statusCode, 401, 'Подделанный initData должен отклоняться с HTTP 401');
+
+      const okRes = await simulateHttpRequest('POST', '/api/telegram/send-kit', {
+        initData: validInitData,
+        title: 'Сценарий про авто',
+        platform: 'tiktok',
+        soundName: 'Phonk Hit',
+        dropSecond: '0:03',
+        hook: 'Крупный план тормозного диска',
+        onScreenText: '90% ошибаются!',
+        hashtags: ['#авто', '#рек']
+      });
+      assert.strictEqual(okRes.statusCode, 200);
+      assert.strictEqual(okRes.json.delivered, true);
+      assert.strictEqual(sentPayload.chat_id, 777555333);
+      assert.strictEqual(sentPayload.parse_mode, 'HTML');
+      assert.ok(sentPayload.text.includes('ПАКЕТ ДЛЯ СЪЁМКИ'));
+      assert.ok(sentPayload.text.includes('90% ошибаются!'));
+    } finally {
+      global.fetch = origFetch;
+      if (prevEnvToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN = prevEnvToken;
+    }
+  });
+
+  await test('UI содержит Gemini API настройку, Filming Kit кнопки и очистку BackButton.offClick', async () => {
+    const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf-8');
+    const js = fs.readFileSync(path.join(__dirname, 'public', 'app.js'), 'utf-8');
+    assert.ok(html.includes('id="cfgGeminiKey"'));
+    assert.ok(html.includes('id="modalSendTgBtn"'));
+    assert.ok(html.includes('id="modalCopyKitBtn"'));
+    assert.ok(html.includes('id="cyberToast"'));
+    assert.ok(js.includes('BackButton.offClick'));
+    assert.ok(js.includes('/api/telegram/send-kit'));
+    assert.ok(js.includes('onScreenText'));
+    assert.ok(js.includes('filmingTip'));
+  });
+
   console.log('\n==============================================================');
   console.log(`📊 ИТОГИ ТЕСТИРОВАНИЯ: УСПЕШНО: ${passed} | ОШИБОК: ${failed}`);
   console.log('==============================================================');
